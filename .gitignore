@@ -1,0 +1,4 @@
+# 서버에만 있는 파일 (올리지 않음)
+secret.php
+data/*
+!data/.htaccess

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>나만의 사이트 만들기 · 我的中文本</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<meta name="theme-color" content="#111111">
+<script>
+  try { const c = localStorage.getItem('zhNotepad.v1.accent'); if (/^#[0-9a-f]{6}$/i.test(c || '')) document.documentElement.style.setProperty('--banana', c); } catch (e) {}
+  try { if (localStorage.getItem('zhNotepad.v1.tone') === 'light') { document.documentElement.classList.add('light'); document.querySelector('meta[name="theme-color"]').content = '#ffffff'; } } catch (e) {}
+</script>
+</head>
+<body class="guide-page">
+
+<div class="toolbar">
+  <div class="toolbar-inner">
+    <div class="tb-group"><a class="tb-btn tb-primary" href="index.html">← 홈</a></div>
+  </div>
+</div>
+
+<div class="workspace">
+  <div class="paper">
+    <header class="masthead">
+      <div class="mast-top">
+        <div class="brand">
+          <span class="brand-zh zh">我的中文本</span>
+          <span class="brand-ko">나만의 사이트 만들기</span>
+        </div>
+      </div>
+      <nav class="guide-toc" aria-label="목차">
+        <a href="#get">앱 파일 받기</a>
+        <a href="#netlify">넷리파이 (기본)</a>
+        <a href="#php">PHP 호스팅 (숙련자)</a>
+      </nav>
+    </header>
+
+    <main class="guide">
+
+      <section class="sec" id="get">
+        <div class="get-card">
+          <p class="get-lead">이 노트를 <b>내 주소</b>로 따로 쓰고 싶을 때 필요한 파일입니다. 이 사이트를 그대로 쓰신다면 받지 않으셔도 됩니다.</p>
+          <button class="mini key-submit get-btn" id="zipBtn" type="button">앱 파일 받기 (zip)</button>
+          <p class="deploy-msg" id="zipMsg" role="status"></p>
+          <ol class="get-steps">
+            <li>받은 zip의 압축을 풉니다. <code>index.html</code>이 바로 보이는 폴더가 나옵니다.</li>
+            <li>그 폴더를 <b>넷리파이</b>에 끌어다 놓으면 끝입니다. (아래 안내 참고)</li>
+            <li>여러 기기 동기화가 필요하다면 넷리파이 대신 <b>PHP 호스팅</b>에 올립니다.</li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="sec" id="netlify">
+        <h2 class="sec-h"><span class="sec-no">01</span><span class="sec-t">넷리파이에 올리기</span><span class="sec-sub">기본 · PC에서</span></h2>
+        <ol class="steps">
+          <li><code>app.netlify.com</code>에 가입합니다 (무료).</li>
+          <li><b>Add new project → Deploy manually</b>(또는 <code>app.netlify.com/drop</code>)에 압축을 푼 폴더(<code>index.html</code>이 바로 들어 있는 폴더)를 통째로 끌어다 놓습니다.</li>
+          <li><code>https://○○.netlify.app</code> 주소가 생깁니다. 새 버전은 <b>Deploys</b> 화면에 폴더를 다시 끌어다 놓으면 됩니다.</li>
+        </ol>
+      </section>
+
+      <section class="sec" id="php">
+        <h2 class="sec-h"><span class="sec-no">PHP</span><span class="sec-t">PHP 호스팅에 올리기</span><span class="sec-sub">숙련자 · 여러 기기 동기화</span></h2>
+        <ol class="steps">
+          <li><b>호스팅 만들기</b>: 닷홈(<code>dothome.co.kr</code>) 같은 곳에서 무료 PHP 호스팅을 신청합니다. 내 주소와 FTP 아이디 · 비밀번호가 발급됩니다.</li>
+          <li><b>파일 올리기</b>: 압축을 푼 폴더 <b>안의 파일 전부</b>(<code>index.html</code>, <code>api.php</code> 등)를 웹 폴더(닷홈은 <code>html</code>)에 올립니다. FTP 프로그램(파일질라, 휴대폰은 AndFTP 등)이나 호스팅의 웹 파일 관리자를 사용합니다.</li>
+          <li><b>접속 문구(비밀번호) 정하기</b>: 내 주소를 열면 「처음 설정」 창이 뜹니다. 이 사이트에서 쓸 접속 문구(비밀번호, 12자 이상)를 정하면 끝입니다.</li>
+          <li><b>다른 기기</b>: 같은 주소에서 그 문구로 들어오면 학습지 · 보관함 · 설정이 맞춰집니다. 브라우저에 비밀번호로 저장해 두면 다음부터 자동으로 채워집니다.</li>
+        </ol>
+        <div class="guide-warn"><b>파일을 올린 뒤에는 바로 접속 문구(비밀번호)를 정하시기 바랍니다.</b> 문구가 정해지기 전에는 주소를 아는 누구나 처음 설정을 할 수 있습니다.</div>
+        <ul>
+          <li><b>새 버전으로 바꿀 때</b>: 다시 받은 파일로 덮어씁니다. <code>data</code> 폴더와 <code>secret.php</code>에는 기록과 문구가 들어 있으므로 건드리지 않습니다.</li>
+          <li><b>문구를 잊었을 때</b>: FTP로 <code>data/secret.php</code>를 지우고 주소를 다시 열면 새로 정할 수 있습니다. 기록은 그대로 유지됩니다.</li>
+          <li><b>안 될 때</b>: 「data 폴더에 쓸 수 없습니다」가 뜨면 FTP에서 <code>data</code> 폴더 권한을 755(또는 777)로 바꿔 봅니다.</li>
+        </ul>
+      </section>
+
+    </main>
+    <footer class="paper-foot"><a href="index.html">← 홈</a> · <a href="note.html">학습지</a> · <a href="guide.html">사용법</a></footer>
+  </div>
+</div>
+
+<script>
+'use strict';
+// 이 사이트에 올라가 있는 파일을 그대로 모아 zip으로 만듭니다 (항상 지금 배포된 버전).
+const FILES = ['readme.txt', 'index.html', 'home.js', 'notice.js', 'note.html', 'version.js', 'guide.html', 'my-site.html', 'share.php', 'config.js', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest',
+  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.ico', 'favicon-32.png', 'api.php'];
+// PHP 파일: 정적 호스팅에서는 그냥 받고, PHP 서버에서는 실행돼 버리므로 api.php가 내주는 원본을 받음
+const PHP_SOURCE = { 'api.php': 'api.php?source=1', 'share.php': 'api.php?source=share' };
+const OPTIONAL = new Set(Object.keys(PHP_SOURCE)); // 원본을 못 받아도 나머지는 받음
+const HTACCESS = '<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order allow,deny\n    Deny from all\n</IfModule>\n';
+
+const CRC = new Uint32Array(256).map((_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+const crc32 = (b) => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+// 압축 없는(store) zip
+function makeZip(files) {
+  const enc = new TextEncoder(), parts = [], central = [];
+  const d = new Date();
+  const time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+  const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+    const head = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, size, 4], [22, size, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => (n === 4 ? head.setUint32(o, v, true) : head.setUint16(o, v, true)));
+    parts.push(head, name, f.data);
+    const cd = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, size, 4], [24, size, 4], [28, name.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, offset, 4]]
+      .forEach(([o, v, n]) => (n === 4 ? cd.setUint32(o, v, true) : cd.setUint16(o, v, true)));
+    central.push(cd, name);
+    offset += 30 + name.length + size;
+  }
+  const cdSize = central.reduce((s, p) => s + p.byteLength, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, files.length, 2], [10, files.length, 2], [12, cdSize, 4], [16, offset, 4], [20, 0, 2]]
+    .forEach(([o, v, n]) => (n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true)));
+  return new Blob([...parts, ...central, end], { type: 'application/zip' });
+}
+
+document.getElementById('zipBtn').addEventListener('click', async () => {
+  const msg = document.getElementById('zipMsg');
+  msg.textContent = '파일 모으는 중…';
+  try {
+    const out = [], skipped = [];
+    // 'PHP 시작 태그'를 글자 그대로 쓰지 않음: .html도 PHP로 실행하는 호스팅(닷홈 등)에서 문법 오류가 남
+    const isPhp = (data) => new TextDecoder().decode(data.subarray(0, 5)) === '<' + '?php';
+    const get = async (url) => {
+      const res = await fetch(url, { cache: 'no-store' }).catch(() => null);
+      return res && res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+    };
+    for (const name of FILES) {
+      let data = await get(name);
+      if (PHP_SOURCE[name] && !(data && isPhp(data))) {
+        data = await get(PHP_SOURCE[name]);
+        if (data && !isPhp(data)) data = null;
+      }
+      if (!data) {
+        if (OPTIONAL.has(name)) { skipped.push(name); continue; }
+        throw new Error(name);
+      }
+      out.push({ name, data }); // 폴더 없이 맨 위에: 풀면 index.html이 바로 보이는 폴더 하나만 생김
+    }
+    out.push({ name: 'data/.htaccess', data: new TextEncoder().encode(HTACCESS) });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(makeZip(out));
+    a.download = 'zh-notepad.zip';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    msg.textContent = `받았습니다 · 파일 ${out.length}개`
+      + (skipped.length ? ` · 받지 못한 파일: ${skipped.join(', ')}. 잠시 뒤 다시 받아 주십시오.` : '');
+  } catch (e) {
+    msg.textContent = `파일을 받지 못했습니다 (${e.message}). 잠시 뒤 다시 눌러 주십시오.`;
+  }
+});
+</script>
+</body>
+</html>

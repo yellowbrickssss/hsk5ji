@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>학습지 · 我的中文本</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="中文本">
+<script>
+  try { if (('SHARE_TONE' in window ? window.SHARE_TONE : localStorage.getItem('zhNotepad.v1.tone')) === 'light') { document.documentElement.classList.add('light'); document.querySelector('meta[name="theme-color"]').content = '#ffffff'; } } catch (e) {}
+</script>
+</head>
+<body class="mode-edit">
+
+<!-- 상단 도구 막대 (인쇄 시 숨김) -->
+<div class="toolbar no-print">
+  <div class="toolbar-inner">
+    <div class="tb-group">
+      <a class="tb-btn tb-home" href="index.html" title="홈으로"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11 12 3l9 8"/><path d="M5 9.5V21h5v-6h4v6h5V9.5"/></svg><span class="tb-home-t">홈</span></a>
+    </div>
+    <div class="tb-group tb-mode">
+      <button class="tb-btn" data-action="mode" data-arg="edit" id="btnEdit">편집</button>
+      <button class="tb-btn" data-action="mode" data-arg="study" id="btnStudy">학습</button>
+    </div>
+    <!-- 학습 모드: 병음 · 뜻 가리기 토글 (체크박스를 버튼 모양으로) -->
+    <div class="tb-group study-only tb-hide" role="group" aria-label="가리기">
+      <span class="tb-hide-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><path d="M1 1l22 22"/></svg><span class="tb-hide-t">가리기</span></span>
+      <label class="tb-chip"><input type="checkbox" data-ui="hidePinyin"><span>병음</span><span class="sr-only"> 가리기</span></label>
+      <label class="tb-chip"><input type="checkbox" data-ui="hideMeaning"><span>뜻</span><span class="sr-only"> 가리기</span></label>
+    </div>
+    <!-- 나머지 기능: 아이콘 + 글자 탭. 휴대폰에서는 화면 아래 탭 바, 메뉴는 아래에서 올라옴 (바깥을 누르거나 Esc로 닫힘) -->
+    <nav class="tb-group tb-cats" aria-label="메뉴">
+      <details class="tb-more" id="vocabMenu">
+        <summary class="tb-btn tb-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8.5 12h7M8.5 16h5"/></svg><span>학습지</span></summary>
+        <div class="tb-menu">
+          <button class="tb-item" data-action="new">새 학습지</button>
+          <button class="tb-item" data-action="save-current">지금 학습지 보관</button>
+          <button class="tb-item server-only" data-action="shares">공유한 학습지</button>
+          <span class="tb-head">단어 학습지</span>
+          <div class="tb-sub" id="vocabMenuList"></div>
+        </div>
+      </details>
+      <button class="tb-btn tb-tab" id="btnShelf" data-action="toggle-shelf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3z"/><path d="M5 9v11h14V9"/><path d="M10 13h4"/></svg><span>보관함</span></button>
+      <details class="tb-more">
+        <summary class="tb-btn tb-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 11A7.5 7.5 0 0 1 18 7.2"/><path d="M19 3v5h-5"/><path d="M19.5 13A7.5 7.5 0 0 1 6 16.8"/><path d="M5 21v-5h5"/></svg><span>복습</span></summary>
+        <div class="tb-menu">
+          <button class="tb-item" data-action="collect">모아 복습</button>
+          <button class="tb-item" data-action="collect" data-arg="wrong">오답만</button>
+        </div>
+      </details>
+      <details class="tb-more">
+        <summary class="tb-btn tb-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H3v-8h18v8h-3"/><path d="M6 14h12v7H6z"/></svg><span>출력·백업</span></summary>
+        <div class="tb-menu">
+          <span class="tb-head">PDF 출력</span>
+          <button class="tb-item" data-action="print-as" data-arg="answer">PDF · 정답 포함</button>
+          <button class="tb-item" data-action="print-as" data-arg="exam">PDF · 시험지 (빈칸)</button>
+          <span class="tb-head">백업</span>
+          <button class="tb-item" data-action="save-full">전체 백업</button>
+          <button class="tb-item" data-action="load-file">파일 불러오기</button>
+          <span class="tb-head server-only">서버 백업</span>
+          <button class="tb-item server-only" data-action="server-backup">지금 서버 기록 받기</button>
+          <button class="tb-item server-only" data-action="server-backups">날짜별 자동 백업</button>
+        </div>
+      </details>
+      <details class="tb-more">
+        <summary class="tb-btn tb-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>더보기</span></summary>
+        <div class="tb-menu">
+          <a class="tb-item" href="guide.html">사용법</a>
+          <button class="tb-item" data-action="settings">설정 · 테마 · 디데이</button>
+          <button class="tb-item" data-action="notice">개발자 안내 · 버전</button>
+          <a class="tb-item tb-item-sub" href="my-site.html">나만의 사이트 만들기 (배포용)</a>
+        </div>
+      </details>
+    </nav>
+    <span class="save-status" id="saveStatus"></span>
+  </div>
+  <input type="file" id="fileInput" accept=".json,application/json" hidden>
+</div>
+
+<div class="workspace">
+  <div class="paper">
+    <header class="masthead">
+      <div class="mast-top">
+        <div class="brand">
+          <span class="brand-zh zh">我的中文本</span>
+          <span class="brand-ko">나의 중국어 노트</span>
+        </div>
+        <div class="dday" id="dday"></div>
+      </div>
+      <blockquote class="quote no-print" id="quote"></blockquote>
+      <!-- 기사마다 붙는 버튼처럼: 이 학습지 바로 위에 저장 / 공유 (공유는 서버에서만) -->
+      <div class="paper-actions no-print">
+        <button class="pa-btn" data-action="save-file" title="이 학습지를 파일로 저장"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M4 20h16"/></svg><span>저장</span></button>
+        <button class="pa-btn server-only" data-action="share" title="이 학습지 링크 만들기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/></svg><span>공유</span></button>
+      </div>
+      <div class="lesson-meta" id="lessonMeta"></div>
+    </header>
+
+    <main id="app"></main>
+
+    <footer class="paper-foot" id="footText"></footer>
+  </div>
+
+  <aside class="shelf no-print" id="shelf" hidden></aside>
+</div>
+
+<!-- 서버 접속: 비밀번호 관리자가 알아보도록 일반 로그인 칸 -->
+<dialog class="key-dialog no-print" id="keyDialog" aria-labelledby="keyTitle">
+  <form id="keyForm" action="#" autocomplete="on">
+    <h3 id="keyTitle">서버 접속</h3>
+    <label class="key-field">아이디
+      <input class="f" type="text" name="username" autocomplete="username" value="我的中文本" readonly>
+    </label>
+    <label class="key-field">접속 문구(비밀번호)
+      <input class="f" type="password" name="password" id="keyInput" autocomplete="current-password" required>
+    </label>
+    <label class="key-field" id="keyConfirmRow" hidden>한 번 더
+      <input class="f" type="password" id="keyConfirm" autocomplete="new-password">
+    </label>
+    <p class="key-note" id="keyNote" hidden>처음 접속하셨습니다. 이 사이트에서 쓸 접속 문구(비밀번호)를 정해 주십시오 (12자 이상). 다른 기기에서도 이 문구로 들어옵니다.</p>
+    <p class="key-error" id="keyError" role="alert"></p>
+    <div class="key-tools">
+      <button type="button" class="mini ghost" id="keyCancel">나중에</button>
+      <button type="submit" class="mini key-submit">접속</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog class="key-dialog set-dialog no-print" id="settingsDialog" aria-labelledby="setTitle">
+  <h3 id="setTitle">설정</h3>
+  <div id="settingsBody"></div>
+  <div class="key-tools">
+    <button type="button" class="mini ghost" data-action="set-reset">기본값으로</button>
+    <button type="button" class="mini key-submit" data-action="set-close">닫기</button>
+  </div>
+</dialog>
+
+<dialog class="key-dialog set-dialog no-print" id="backupsDialog" aria-labelledby="backupsTitle">
+  <h3 id="backupsTitle">날짜별 자동 백업</h3>
+  <div id="backupsBody"></div>
+  <div class="key-tools">
+    <button type="button" class="mini key-submit" data-action="backups-close">닫기</button>
+  </div>
+</dialog>
+
+<dialog class="key-dialog set-dialog no-print" id="sharesDialog" aria-labelledby="sharesTitle">
+  <h3 id="sharesTitle">공유 링크</h3>
+  <div id="sharesBody"></div>
+  <div class="key-tools">
+    <button type="button" class="mini key-submit" data-action="shares-close">닫기</button>
+  </div>
+</dialog>
+
+<script src="config.js"></script>
+<script src="version.js"></script>
+<script src="notice.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
