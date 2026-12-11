@@ -645,6 +645,9 @@ body.mode-edit .grade-print { display: none; }
 .guide code { font: 500 13px var(--mono); background: var(--banana-soft); padding: 0 4px; }
 .guide-pre { font: 500 13px/1.7 var(--mono); background: #fafafa; border: 1px dashed var(--ink); padding: 8px 12px; overflow-x: auto; margin: 8px 0; }
 .guide-warn { margin: 10px 0; padding: 10px 14px; border: 2px solid var(--ink); background: var(--banana-soft); box-shadow: var(--pop-sm); font-size: 14px; }
+.guide-tip { margin: 12px 0 0; padding: 10px 14px; border: 2px solid var(--ink); background: #fff; box-shadow: var(--pop-sm); font-size: 14px; }
+.guide-tip-h { display: block; margin-bottom: 2px; }
+.guide-tip-sub { display: block; margin-top: 4px; font-size: 13px; color: var(--muted); }
 .paper-foot a { color: inherit; }
 /* 나만의 사이트 만들기: 받기 카드 */
 .get-card { padding: 18px 20px; border: 2px solid var(--ink); background: var(--banana-soft); box-shadow: var(--pop); }
