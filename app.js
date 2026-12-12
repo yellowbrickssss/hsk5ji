@@ -2545,30 +2545,6 @@ async function openArchive(id, mode = 'edit') {
   window.scrollTo({ top: 0 });
   setStatus(`보관 기록을 편집용으로 열었습니다 · ${(item.date || '').replace(/-/g, '.')}`);
 }
-async function startReviewSession(id) {
-  const item = await fetchEntry(id);
-  if (!item) return;
-  if (isVocabLesson(item.lesson)) return openVocab(id);
-  if (isReviewing()) closeReviewSession();
-  if (!isReviewing()) stashDraft();
-  reviewSession = {
-    id: item.id,
-    title: item.title || '제목 없음',
-    date: item.date || today(),
-  };
-  state = normalize(item.lesson);
-  reviewSession.savedFp = fingerprint(state);
-  observed = JSON.stringify(state);
-  session = { source: 'review', label: '기록 복습', syncable: false };
-  ui.mode = 'study';
-  ui.wordOrder = null;
-  // baseAt·dirty는 그대로 둠: 복습을 마치고 돌아갈 학습지의 동기화 상태라서
-  syncText = localOnlyText;
-  persist();
-  render();
-  window.scrollTo({ top: 0 });
-  setStatus(`기록 복습을 열었습니다 · ${(item.date || '').replace(/-/g, '.')}`);
-}
 function closeReviewSession() {
   if (!isReviewing()) return;
   const vocab = isVocab();
@@ -2841,12 +2817,10 @@ function renderShelf() {
     ? filtered.map((item) => {
       const vocab = entryIsVocab(item);
       const dupN = groups.get(groupKey(item)) || 1;
-      const open = vocab
-        ? `<button class="mini" data-action="vocab-open" data-arg="${item.id}">단어 외우기</button>`
-        : `<button class="mini" data-action="load-archive" data-arg="${item.id}">편집 열기</button><button class="mini" data-action="review-archive" data-arg="${item.id}">복습하기</button>`;
+      // 제목을 누르면 그 학습지가 열림 (단어 학습지는 단어 화면으로). 학습 모드는 위 도구 막대에서.
       return `<article class="shelf-item${vocab ? ' is-vocab' : ''}">
-        <div class="shelf-meta"><strong>${vocab ? '<em class="kind-tag">단어</em>' : ''}${dupN > 1 ? `<em class="kind-tag dup-tag" title="같은 학습지로 보이는 기록이 ${dupN}개 있습니다. 내용을 확인하고 필요 없는 것을 삭제하십시오.">중복 ${dupN}</em>` : ''}${esc(item.title || '제목 없음')}</strong><span>${esc((item.date || '').replace(/-/g, '.'))}</span></div>
-        <div class="shelf-tools">${open}<button class="mini ghost" data-action="delete-archive" data-arg="${item.id}">삭제</button></div>
+        <button type="button" class="shelf-open" data-action="load-archive" data-arg="${item.id}"><span class="shelf-meta"><strong>${vocab ? '<em class="kind-tag">단어</em>' : ''}${dupN > 1 ? `<em class="kind-tag dup-tag" title="같은 학습지로 보이는 기록이 ${dupN}개 있습니다. 내용을 확인하고 필요 없는 것을 삭제하십시오.">중복 ${dupN}</em>` : ''}${esc(item.title || '제목 없음')}</strong><span>${esc((item.date || '').replace(/-/g, '.'))}</span></span></button>
+        <button type="button" class="mini ghost shelf-del" data-action="delete-archive" data-arg="${item.id}">삭제</button>
       </article>`;
     }).join('')
     : `<p class="empty">기록 없음</p>`;
@@ -3222,10 +3196,6 @@ function handleAction(action, arg) {
     case 'load-archive':
       closeShelfIfNarrow();
       openArchive(arg, 'edit');
-      break;
-    case 'review-archive':
-      closeShelfIfNarrow();
-      startReviewSession(arg);
       break;
     case 'collect':
       closeShelfIfNarrow();

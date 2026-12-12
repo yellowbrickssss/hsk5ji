@@ -219,17 +219,18 @@ details.ctx .passage { margin-top: 8px; font-size: 15px; line-height: 1.8; box-s
 .shelf-search .f:focus { background: var(--banana-soft); }
 .shelf-count { margin: 0 0 8px; font: 500 11px var(--mono); color: var(--muted); }
 .shelf-item {
-  padding: 10px 12px; border: 1px solid var(--ink); border-radius: var(--r);
+  display: flex; align-items: center; gap: 4px;
+  border: 1px solid var(--ink); border-radius: var(--r);
   background: #fff; transition: background .12s, box-shadow .12s, transform .12s;
 }
 @media (hover: hover) { .shelf-item:hover { background: var(--banana-soft); box-shadow: var(--pop-sm); transform: translate(-1px, -1px); } }
 .shelf-item + .shelf-item { margin-top: 8px; }
-.shelf-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 8px; }
+.shelf-open { flex: 1; min-width: 0; padding: 11px 4px 11px 12px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.shelf-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .shelf-meta strong { font-size: 14px; line-height: 1.4; }
 .shelf-meta span { font: 500 11px var(--mono); color: var(--muted); white-space: nowrap; }
-.shelf-tools { display: flex; flex-wrap: wrap; gap: 6px; }
-.shelf-tools .ghost:last-child { margin-left: auto; }
-@media (hover: hover) { .shelf-tools .ghost:last-child:hover { background: var(--ng); border-color: var(--ng); color: #fff; } }
+.shelf-del { flex: none; margin-right: 8px; }
+@media (hover: hover) { .shelf-del:hover { background: var(--ng); border-color: var(--ng); color: #fff; } }
 
 /* ---------- 노트 종이 ---------- */
 .paper {
