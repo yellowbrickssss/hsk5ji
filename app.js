@@ -946,6 +946,8 @@ async function syncLesson() {
     if (!settingsPulled) syncSettings(); // 접속 문구를 막 넣은 경우: 설정도 바로 맞춤
     if (!marksPulled) syncMarks();
     const remote = await api();
+    // 받는 사이에 모아 복습·단어 학습지·복습을 열었으면 그 화면을 서버 학습지로 올리거나 덮어쓰지 않음
+    if (!canSyncLesson()) return;
     trackLesson();
     const at = remote?.savedAt || null;
     if (remote && at !== baseAt) {
