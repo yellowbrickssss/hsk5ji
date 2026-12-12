@@ -618,6 +618,7 @@ function saveReviewResult(silent = false) {
     if (!lessonHasContent(state)) return false; // 빈 단어 학습지는 보관하지 않음
     const entry = upsertArchive(state, reviewSession.id);
     reviewSession.title = entry.title;
+    reviewSession.loadedAt = entry.savedAt;
     if (!silent) setStatus('단어 학습지를 보관함에 저장했습니다');
   } else {
     upsertArchive(state, reviewSession.id, reviewSession.title);
@@ -953,11 +954,46 @@ async function syncArchive(interactive = false) {
       mergeLibrary(data);
       persist(); renderShelf();
     } while (archivePending.size);
+    await refreshOpenVocab();
     status(`보관함 ${where()} 동기화됨`);
   } catch (err) {
     if (err.status === 401) authLost();
     status(err.status === 401 ? authErrorText() : '보관함 동기화 실패 · 로컬 기록을 유지합니다.');
   } finally { archiveBusy = false; }
+}
+
+// 단어 학습지를 열어 둔 채 다른 기기에서 고치면 이 기기 화면은 예전 내용 그대로 남습니다
+// (그대로 고치면 서버의 새 내용을 덮어씀). 보관함 목록에서 그 기록이 더 새것이면 받아 와서 바꿔 끼웁니다.
+// 이 기기에서 고친 것이 있으면 그쪽은 「이 기기 버전」으로 보관함에 따로 남겨 둡니다.
+async function refreshOpenVocab() {
+  if (!isVocab() || archivePending.has(reviewSession.id)) return;
+  const id = reviewSession.id;
+  let meta = library.find((x) => x.id === id);
+  if (!meta || meta.savedAt === reviewSession.loadedAt) return;
+  if (!meta.lesson) {
+    mergeLibrary(await api({ add: [], remove: [], get: [id] }, 'archive'));
+    meta = library.find((x) => x.id === id);
+    if (!meta?.lesson || !isVocab() || reviewSession.id !== id || archivePending.has(id)) return;
+  }
+  const incoming = padVocab(normalize(meta.lesson));
+  incoming.meta.kind = 'vocab';
+  if (fingerprint(incoming) !== fingerprint(state)) {
+    const edited = fingerprint(state) !== reviewSession.savedFp;
+    if (edited) backupLesson(state, '이 기기 버전');
+    clearTimeout(archiveTimer);
+    state = incoming;
+    applyMarks(state);
+    observed = JSON.stringify(state);
+    ui.wordOrder = null;
+    ui.card = null;
+    reviewSession.title = meta.title || reviewSession.title;
+    setStatus(edited ? '다른 기기에서 고친 내용으로 바꿨습니다 · 이 기기에서 고친 것은 보관함에 「이 기기 버전」으로 남김' : '다른 기기에서 고친 내용을 받아 왔습니다');
+    render();
+  }
+  reviewSession.loadedAt = meta.savedAt;
+  reviewSession.savedFp = fingerprint(state);
+  persist();
+  renderShelf();
 }
 
 /* ========================= 파일 백업 ========================= */
@@ -1213,15 +1249,25 @@ function needBackupBar() {
 }
 
 /* ========================= 발음 (TTS) ========================= */
+// 안드로이드 크롬은 cancel() 바로 뒤의 speak()를 삼킬 때가 있어, 읽는 중일 때만 멈추고 잠깐 뒤에 읽습니다.
+// 중국어 음성이 없는 기기(삼성 기본 엔진 등)는 소리가 안 나므로 상태 줄에 알려 줍니다.
+const zhVoice = () => {
+  const vs = speechSynthesis.getVoices();
+  return vs.find((x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang)) || vs.find((x) => /^(zh|cmn)\b/i.test(x.lang));
+};
+const noVoiceText = '이 기기에 중국어 음성이 없습니다 · 기기 설정의 TTS(글자 읽어주기)에서 Google 음성 엔진과 중국어 음성을 받아 주십시오';
 function speak(text) {
   if (!('speechSynthesis' in window) || !has(text)) return;
-  speechSynthesis.cancel();
+  const busy = speechSynthesis.speaking || speechSynthesis.pending;
+  if (busy) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
   u.rate = 0.9;
-  const v = speechSynthesis.getVoices().find((x) => /zh[-_](CN|Hans)/i.test(x.lang));
+  const v = zhVoice();
   if (v) u.voice = v;
-  speechSynthesis.speak(u);
+  else if (speechSynthesis.getVoices().length) setStatus(noVoiceText);
+  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') setStatus(noVoiceText); };
+  setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
 }
 // 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
 // 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
@@ -1851,7 +1897,7 @@ function vocabFlush() {
   clearTimeout(archiveTimer);
   if (!isReviewing() && session.source === 'archive' && session.archiveId && session.archivedFp !== fingerprint(state)) saveToLibrary(true);
 }
-function enterVocab(lesson, id) {
+function enterVocab(lesson, id, savedAt = '') {
   vocabFlush();
   if (isReviewing()) closeReviewSession();
   stashDraft();
@@ -1860,6 +1906,7 @@ function enterVocab(lesson, id) {
   const fresh = !id;
   reviewSession = { id: id || newArchiveId(), vocab: true, title: state.meta.title || '단어 학습지', date: state.meta.date || today() };
   reviewSession.savedFp = fresh ? '' : fingerprint(state); // 파일에서 불러온 새 학습지는 바로 보관
+  reviewSession.loadedAt = savedAt; // 이 화면이 보관함의 어느 버전(savedAt)에서 왔는지 → refreshOpenVocab
   observed = JSON.stringify(state);
   session = { source: 'review', label: '단어 학습지', syncable: false };
   ui.mode = 'study';
@@ -1877,7 +1924,7 @@ async function openVocab(id) {
   if (isVocab() && reviewSession.id === id) return;
   const item = await fetchEntry(id);
   if (!item) return;
-  enterVocab(item.lesson, item.id);
+  enterVocab(item.lesson, item.id, item.savedAt);
   setStatus(`단어 학습지를 열었습니다 · ${item.title || ''}`);
 }
 function focusVocabAdd() {
@@ -3035,7 +3082,7 @@ function startServerSync() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       planSync(0);
-      if (ui.shelfOpen) syncArchive();
+      if (ui.shelfOpen || isVocab()) syncArchive();
       syncSettings();
       syncMarks();
       if (needDayBar() && !document.querySelector('.day-bar')) render();
