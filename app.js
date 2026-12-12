@@ -3491,8 +3491,8 @@ async function listenSay(q) {
   ttsReadyAlert(t0);
   waPlay(bufs.length > 1 ? joinBufs(bufs) : bufs[0], 'say', 0);
 }
-// 낱개 ▶: 「전체 듣기」로 받아 둔 줄이 있으면 단어·예문 사이 쉼에서 잘라 그 부분만 Gemini 목소리로.
-// 아직 안 받은 줄은 새로 받지 않고 기기 음성 (음성 모델 하루 한도가 작아서)
+// 낱개 ▶: 따로 받은 소리(꾹 누르기 · Shift+클릭으로 받음)가 있으면 그것을, 없으면 「전체 듣기」로 받아 둔
+// 「단어。예문。」 소리를 쉼에서 잘라 그 부분만. 둘 다 없으면 기기 음성 (새로 받지 않음: 음성 모델 하루 한도가 작아서)
 const cutMemo = new WeakMap(); // AudioBuffer → [단어 끝, 예문 시작] | null
 // 「단어。예문。」 소리에서 단어 끝: 단어 글자 수(n)로 본 범위(글자당 0.12~0.45초) 안의 가장 긴 쉼.
 // 범위 안에 쉼이 없으면 글자당 0.3초 자리에서 자름 (예문 속 쉼표 쉼을 단어 끝으로 잘못 고르지 않게)
@@ -3515,22 +3515,66 @@ function lineCut(buf, n = 2) {
   cutMemo.set(buf, cut);
   return cut;
 }
-async function saySegment(w, k) {
+const segText = (w, k) => zhOnly(k === 'hanzi' ? String(w?.hanzi ?? '').replace(/[\/／]/g, '，') : w?.example).replace(/[。.!?！？\s]+$/, '');
+async function saySegment(w, k, again = false) {
   if (!w || !has(w.hanzi)) return false;
+  const t = segText(w, k);
+  if (!has(t)) return false;
+  const gen = ++speakGen;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  waStop();
+  const one = t + '。';
+  if (again) {
+    // 그 줄만 다시 받기: 따로 받은 소리를 지우고 새로 받음
+    lineBufs.delete(one);
+    const t0 = Date.now();
+    let buf;
+    try {
+      await aiFetch('tts-clear', { lines: [one] }, 30000).catch(() => {});
+      [buf] = await fetchLines([one]);
+    } catch (err) {
+      if (err.status === 401) { authLost(); return true; }
+      if (!err.asked) aiAlert(err, aiErrorText(err) + await ttsLogText());
+      return true;
+    }
+    if (gen !== speakGen) return true;
+    ttsReadyAlert(t0);
+    waPlay(buf, 'seg', 0);
+    return true;
+  }
+  try { const [buf] = await fetchLines([one], { cachedOnly: true }); if (gen === speakGen) waPlay(buf, 'seg', 0); return true; } catch (e) { /* 따로 받은 소리 없음 */ }
   const { line, kinds } = wordLine(w);
   const at = kinds.indexOf(k);
   if (at < 0) return false;
-  const gen = ++speakGen;
   let buf;
   try { [buf] = await fetchLines([line], { cachedOnly: true }); } catch (err) { return false; }
   if (gen !== speakGen) return true;
   const cut = kinds.length > 1 ? lineCut(buf, Math.max(1, [...line.slice(0, line.indexOf('。'))].filter((c) => /\p{Script=Han}/u.test(c)).length)) : null;
   if (kinds.length > 1 && !cut) return false;
   const [a, b] = kinds.length < 2 ? [0, buf.duration] : at === 0 ? [0, cut[0]] : [cut[1], buf.duration];
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
   waPlay(buf, 'seg', a, b - a);
   return true;
 }
+// 단어·예문 ▶ 꾹 누르기(0.6초) 또는 Shift+클릭: 그 줄만 다시 받기
+const SEG_SAY = /^(words|review)\.(\d+)\.(hanzi|example)$/;
+let segHold = null, segHeld = false;
+function sayAgain(arg) {
+  const m = arg.match(SEG_SAY);
+  if (!m || !ttsOn()) return false;
+  const btn = document.querySelector(`[data-action="say"][data-arg="${arg}"]`);
+  btn?.classList.add('busy');
+  saySegment(state[m[1]][Number(m[2])], m[3], true).finally(() => btn?.classList.remove('busy'));
+  return true;
+}
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest?.('[data-action="say"]');
+  segHeld = false;
+  if (!b || !SEG_SAY.test(b.dataset.arg || '') || !ttsOn()) return;
+  clearTimeout(segHold);
+  segHold = setTimeout(() => { segHeld = true; if (navigator.vibrate) navigator.vibrate(15); sayAgain(b.dataset.arg); }, 600);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => document.addEventListener(t, () => clearTimeout(segHold), true));
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('[data-action="say"]') && ttsOn()) e.preventDefault(); });
 /* ---------- 문제 만들기 (연필 버튼 · AI) ----------
    분야를 고르고 「문제 풀기」 → AI가 HSK 5급 새 문제 하나를 만듦. 듣기는 설정의 음성 모델로 읽음 (꺼져 있으면 기기 음성).
    마음에 들면 「학습지에 넣기」. 만든 문제는 창을 닫으면 사라짐. */
@@ -4393,7 +4437,7 @@ function handleAction(action, arg) {
     }
     case 'tts-clear': {
       // 이 학습지(단어·듣기·지문) 음성만, 또는 모두. 다음에 들을 때 새로 받음
-      const lines = arg === 'lesson' ? [...wordsReadText().lines, ...state.listening.filter((q) => !q.audio?.id).flatMap(scriptLines),
+      const lines = arg === 'lesson' ? [...wordsReadText().lines, ...state.words.flatMap((w) => ['hanzi', 'example'].map((k) => has(w.hanzi) && has(segText(w, k)) ? segText(w, k) + '。' : '')).filter(Boolean), ...state.listening.filter((q) => !q.audio?.id).flatMap(scriptLines),
         ...passageBases().map((b) => zhOnly(getPath(state, b)?.passage)).filter(has)] : null;
       if (lines && !lines.length) { alert('이 학습지에는 지울 음성이 없습니다.'); break; }
       if (!confirm(`${lines ? '이 학습지의' : '받아 둔'} Gemini 음성을 ${lines ? '' : '모두 '}지울까요?\n다음에 들을 때 새로 받으며, 그만큼 하루 한도를 씁니다.`)) break;
@@ -4695,6 +4739,8 @@ document.addEventListener('click', (e) => {
   if (sum && sum.parentElement.open) { e.preventDefault(); closeMenu(sum.parentElement); return; }
   document.querySelectorAll('.tb-more[open]').forEach((m) => { if (!m.contains(e.target) || a || e.target === m) closeMenu(m); });
   if (a) {
+    if (a.dataset.action === 'say' && segHeld) { segHeld = false; return; } // 꾹 눌러 이미 다시 받는 중
+    if (a.dataset.action === 'say' && e.shiftKey && sayAgain(a.dataset.arg)) return;
     handleAction(a.dataset.action, a.dataset.arg);
     return;
   }
