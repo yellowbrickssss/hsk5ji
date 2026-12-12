@@ -1223,6 +1223,42 @@ function speak(text) {
   if (v) u.voice = v;
   speechSynthesis.speak(u);
 }
+// 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
+// 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
+// 「帮忙 → 帮个忙」처럼 두 글자 사이가 떨어진 것(5자까지, 문장부호는 넘지 않음)도 찾아 두 글자만 칠합니다.
+function exHtml(w) {
+  const ex = String(w.example ?? '');
+  const cands = new Set();
+  for (const part of String(w.hanzi ?? '').split(/[\/／、,，;；\s]+/)) {
+    const full = part.replace(/[()（）]/g, '').replace(/[～~…]/g, '');
+    const short = part.replace(/[(（][^)）]*[)）]/g, '').replace(/[～~…]/g, '');
+    for (const c of [full, short]) if (c.length) cands.add(c);
+  }
+  const reEsc = (c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const on = new Array(ex.length).fill(false);
+  const hit = [...cands].sort((a, b) => b.length - a.length).filter((c) => ex.includes(c));
+  if (hit.length) {
+    for (const m of ex.matchAll(new RegExp(hit.map(reEsc).join('|'), 'g'))) on.fill(true, m.index, m.index + m[0].length);
+  }
+  for (const c of cands) {
+    const ch = [...c];
+    if (ch.length !== 2 || !/^\p{Script=Han}{2}$/u.test(c)) continue;
+    const re = new RegExp(`${reEsc(ch[0])}[^\\s\\p{P}]{1,5}?${reEsc(ch[1])}`, 'gu');
+    for (const m of ex.matchAll(re)) {
+      if (on.slice(m.index, m.index + m[0].length).some(Boolean)) continue;
+      on.fill(true, m.index, m.index + ch[0].length);
+      on.fill(true, m.index + m[0].length - ch[1].length, m.index + m[0].length);
+    }
+  }
+  let out = '', i = 0;
+  while (i < ex.length) {
+    let j = i;
+    while (j < ex.length && on[j] === on[i]) j++;
+    out += on[i] ? `<mark class="ex-hl">${esc(ex.slice(i, j))}</mark>` : esc(ex.slice(i, j));
+    i = j;
+  }
+  return out;
+}
 const sayBtn = (path, label = '▶') =>
   `<button class="say" data-action="say" data-arg="${path}" title="발음 듣기">${label}</button>`;
 
@@ -1417,7 +1453,7 @@ function studyWordTable(key, list) {
       <td class="${ko ? 'hk' : 'hp'}">${esc(w.pinyin)}</td>
       <td class="c-pos">${esc(w.pos)}</td>
       <td class="${ko ? 'mean-cue' : 'hm'}">${esc(w.meaning)}</td>
-      <td class="zh ex${ko ? ' hk' : ''}">${esc(w.example)}</td>
+      <td class="zh ex${ko ? ' hk' : ''}">${exHtml(w)}${has(w.example) ? sayBtn(`${key}.${i}.example`) : ''}</td>
       <td class="col-known"><input type="checkbox" data-bind="${key}.${i}.known" data-rerender${isKnown(w) ? ' checked' : ''} title="외웠음"></td>
     </tr>`
     )
@@ -1946,7 +1982,7 @@ function vocabCard(list) {
       ${ko ? `<p class="vc-hz zh">${esc(w.hanzi)}</p>` : ''}
       ${has(w.pinyin) ? `<p class="vc-py">${esc(w.pinyin)}</p>` : ''}
       ${!ko ? `<p class="vc-mean">${has(w.pos) ? `<span class="vc-pos">${esc(w.pos)}</span>` : ''}${esc(w.meaning || '(뜻 없음)')}</p>` : ''}
-      ${has(w.example) ? `<p class="vc-ex zh">${esc(w.example)}${sayBtn(`words.${i}.example`)}</p>` : ''}
+      ${has(w.example) ? `<p class="vc-ex zh">${exHtml(w)}${sayBtn(`words.${i}.example`)}</p>` : ''}
     </div>`;
   const pct = Math.round((c.pos / c.keys.length) * 100);
   return section('sec-words', 'W', '카드로 외우기', `卡片 · ${c.pos + 1} / ${c.keys.length}`,

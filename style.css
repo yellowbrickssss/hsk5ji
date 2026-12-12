@@ -503,6 +503,9 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .vc-pos { font: 500 12px var(--mono); color: var(--muted); margin-right: 8px; font-weight: 500; }
 .vc-ex { font-size: 15px; color: #444; }
 .vc-ex .say { margin-left: 6px; }
+/* 예문 속 그 단어: 형광펜처럼 아래쪽만 살짝 */
+.ex-hl { color: inherit; background: linear-gradient(transparent 55%, var(--banana-stripe) 55%); padding: 0 1px; }
+.hk:not(.peek) .ex-hl { background: none; }
 .vc-tools { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 18px 0 4px; }
 .vc-tools .mini { padding: 9px 18px; font-size: 14px; }
 .vc-tools .mini[disabled] { opacity: .35; cursor: default; }
