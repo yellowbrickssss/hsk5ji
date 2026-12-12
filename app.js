@@ -1329,10 +1329,20 @@ function ttsWarn(msg, why = '') {
 }
 const voicesReady = () => new Promise((resolve) => {
   if (speechSynthesis.getVoices().length) return resolve();
-  const t = setTimeout(resolve, 1500);
+  const t = setTimeout(resolve, 5000);
   speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); resolve(); }, { once: true });
 });
-async function speak(text) {
+// 예문 등에 적어 둔 한글 뜻은 읽지 않습니다: 한글이 든 괄호째, 그리고 한글이 시작된 곳부터 다음 한자 앞까지 뺍니다.
+// 예) 我打算明年去中国。 나는 내년에 중국에 갈 계획이다. → 我打算明年去中国。 / 他(그) 来了 → 他 来了
+const HANGUL = '\uAC00-\uD7A3\u1100-\u11FF\u3130-\u318F';
+function zhOnly(text) {
+  return String(text ?? '')
+    .replace(new RegExp(`[（(\\[【「][^）)\\]】」]*[${HANGUL}][^）)\\]】」]*[）)\\]】」]`, 'g'), ' ')
+    .replace(new RegExp(`[${HANGUL}][^\\u3400-\\u9FFF]*`, 'g'), ' ')
+    .replace(/\s+/g, ' ').trim();
+}
+async function speak(raw) {
+  const text = zhOnly(raw);
   if (!has(text)) return;
   if (!('speechSynthesis' in window)) { ttsWarn('이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n크롬에서 열어 주십시오.'); return; }
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
@@ -1347,9 +1357,11 @@ async function speak(text) {
   u.onstart = u.onend = () => { started = true; };
   u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') ttsWarn(noVoiceText, `오류 ${e.error}`); };
   setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
-  // 오류도 없이 조용히 넘어가는 기기가 있어, 3초 안에 읽기 시작하지 않으면 알려 줍니다.
-  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText, '응답 없음'); }, 3000);
-  if (!v) ttsWarn(noVoiceText, '중국어 음성 없음');
+  // 오류도 없이 조용히 넘어가는 기기가 있어, 10초가 지나도 읽기 시작하지 않으면 알려 줍니다
+  // (처음 한 번은 음성 엔진이 준비되느라 몇 초 걸리므로 넉넉히 기다림).
+  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText, '응답 없음'); }, 10000);
+  // 음성 목록이 있는데 중국어가 하나도 없을 때만 바로 알립니다 (목록이 아직 비어 있으면 판단하지 않음).
+  if (!v && speechSynthesis.getVoices().length) ttsWarn(noVoiceText, '중국어 음성 없음');
 }
 // 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
 // 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
