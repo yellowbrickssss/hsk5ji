@@ -2335,7 +2335,8 @@ function studyReading() {
     ${has(R.title) || many ? `<h3 class="r-title zh">${title}</h3>` : ''}
     ${has(R.passage) ? `<div class="passage zh">${nl2br(R.passage)}</div>
     <div class="r-tools no-print">${sayBtn(`${base}.passage`, '▶ 지문 듣기')}${reviewSession?.collect ? '' : aiBtn(base, 'AI 문장 풀이')}</div>` : ''}
-    ${has(R.translation) ? `<div class="trans hm exam-hide"><span class="lbl">해석</span>${nl2br(R.translation)}</div>` : ''}
+    ${has(R.translation) ? `<details class="trans trans-d no-print"><summary>해석 보기</summary><div>${nl2br(R.translation)}</div></details>
+    <div class="trans hm exam-hide print-only"><span class="lbl">해석</span>${nl2br(R.translation)}</div>` : ''}
     ${aiReadBox(R, base)}
     ${qs ? `<h3 class="sub-h">문제</h3>${qs}` : ''}
   </div>`;
