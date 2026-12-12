@@ -3733,15 +3733,25 @@ const GEN_PARTS = [['mix', '섞어서'], ['listen', '듣기'], ['read', '독해'
 const GEN_THEMES = ['일상생활', '직장', '건강·운동', '여행', '환경', '전통문화', '과학기술', '교육·학교', '가족', '쇼핑·소비', '음식', '인간관계', '인터넷·SNS', '경제', '자연·동물', '예술·취미', '교통·도시', '심리', '역사 이야기', '사회 현상'];
 let gen = { part: '', model: '', item: null, loading: false, err: '', picks: {}, mine: '', fb: null, fbBusy: false, saved: '', audio: '', sel: new Set() };
 const genRecent = () => { try { return JSON.parse(localStorage.getItem('zhNotepad.v1.genTopics')) || []; } catch (e) { return []; } };
-function genOpen() {
-  if (!aiOn()) return;
-  if (!gen.part) gen.part = localStorage.getItem('zhNotepad.v1.genPart') || 'mix';
+// 창 하나를 두 가지로 씀: gen.mode 'gen'(문제 만들기) · 'photo'(사진으로 풀기). 바꾸면 보던 문제는 비움
+function genMode(mode) {
+  if (gen.mode === mode) return;
+  waStop();
+  Object.assign(gen, { mode, item: null, err: '', picks: {}, mine: '', fb: null, saved: '', audio: '', sel: new Set() });
+}
+function genModelOpts(sel) {
   const lite = (aiInfo.lite || []).filter((m) => m !== aiInfo.model);
   if (!gen.model || (gen.model !== 'auto' && gen.model !== aiInfo.model && !lite.includes(gen.model))) gen.model = 'auto';
+  sel.innerHTML = [['auto', '자동'], [aiInfo.model, `${aiInfo.model} (도우미)`], ...lite.map((m) => [m, `${m} (경량)`])]
+    .map(([v, l]) => `<option value="${esc(v)}"${v === gen.model ? ' selected' : ''}>${esc(l)}</option>`).join('');
+}
+function genOpen() {
+  if (!aiOn() || gen.loading) return;
+  genMode('gen');
+  if (!gen.part) gen.part = localStorage.getItem('zhNotepad.v1.genPart') || 'mix';
   const d = $('#genDialog');
   $('#genPart').innerHTML = GEN_PARTS.map(([v, l]) => `<option value="${v}"${v === gen.part ? ' selected' : ''}>${l}</option>`).join('');
-  $('#genModel').innerHTML = [['auto', '자동'], [aiInfo.model, `${aiInfo.model} (도우미)`], ...lite.map((m) => [m, `${m} (경량)`])]
-    .map(([v, l]) => `<option value="${esc(v)}"${v === gen.model ? ' selected' : ''}>${esc(l)}</option>`).join('');
+  genModelOpts($('#genModel'));
   genShow();
   if (!d.open) d.showModal();
 }
@@ -3874,7 +3884,7 @@ function genPaintWords(label) {
   b.disabled = !!label;
   b.textContent = label || `단어 ${gen.sel.size}개 넣기`;
 }
-const genCtx = (it) => [it.script, it.title, it.passage, it.answer].filter(has).join('\n');
+const genCtx = (it) => [it.script, it.title, it.passage, it.prompt, ...aiList(it.questions).map((q) => [q.q, ...(q.options || [])].join(' ')), it.answer].filter(has).join('\n');
 // 고른 낱말 → 오늘 AI 문제 학습지의 단어 칸 (병음·품사·뜻은 AI, 예문은 넣지 않음)
 async function genAddWords() {
   const it = gen.item, words = [...gen.sel];
@@ -3933,7 +3943,11 @@ function genWriteView(it) {
     <details class="pic-ans"><summary>모범답안 보기</summary><p class="zh">${genZh(it.answer)} ${genSayBtn('answer')}</p></details>`;
 }
 function genShow() {
-  const it = gen.item;
+  const it = gen.item, photo = gen.mode === 'photo';
+  $('#genTitle').textContent = photo ? '사진으로 풀기' : '문제 만들기';
+  $('#genBar').hidden = photo;
+  $('#snapBar').hidden = !photo;
+  if (photo) { snapShow(); return; }
   const go = $('#genGo');
   go.disabled = gen.loading;
   go.textContent = gen.loading ? '만드는 중…' : it ? '다음 문제' : '문제 풀기';
@@ -4042,12 +4056,155 @@ async function genSave() {
   const it = gen.item;
   if (!it || gen.saved || gen.saving) return;
   gen.saving = true;
-  try { gen.saved = await intoAiLesson((L) => genInsert(L, it)); } finally {
+  try { gen.saved = await intoAiLesson((L) => (it.part === 'photo' ? snapInsert : genInsert)(L, it)); } finally {
     gen.saving = false;
     genShow();
   }
 }
 $('#genDialog')?.addEventListener('close', () => { if (wa.key === 'gen') waStop(); });
+
+/* ---------- 사진으로 풀기 (카메라 버튼 · AI) ----------
+   문제집 사진 → 줄여서 Gemini에 보냄 → 문제 원문·정답·해설·오답 이유. 사진은 서버에 남기지 않음 (이 창에서만 보임).
+   「AI 문제 학습지에 넣기」·낱말 골라 넣기는 문제 만들기와 같음. 듣기는 소리가 없어 보기만 보고 추측. */
+const SNAP_PARTS = [['listen', '듣기'], ['read', '독해'], ['write', '쓰기'], ['other', '문제']];
+const touchy = () => matchMedia('(pointer: coarse)').matches;
+function snapOpen(pick = true) {
+  if (!aiOn() || gen.loading) return;
+  genMode('photo');
+  genModelOpts($('#snapModel'));
+  $('#genBody').closest('dialog').querySelector('.snap-cam').hidden = !touchy();
+  genShow();
+  const d = $('#genDialog');
+  if (!d.open) d.showModal();
+  if (pick) $('#snapFile').click(); // 누르면 바로 사진 고르기 (휴대폰은 카메라도 고를 수 있음). 취소하면 보던 풀이 그대로
+}
+// 긴 변 1800px JPEG로 줄임 (작은 한자도 읽히는 크기, 올리는 양은 수백 KB)
+async function snapShrink(file) {
+  const url = URL.createObjectURL(file);
+  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('사진을 열지 못함')); i.src = url; });
+  const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(img.naturalWidth * k);
+  c.height = Math.round(img.naturalHeight * k);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(img, 0, 0, c.width, c.height);
+  return { url, data: c.toDataURL('image/jpeg', 0.85).split(',')[1] };
+}
+async function snapFile(file) {
+  if (!file || !/^image\//.test(file.type || 'image/')) return;
+  let p;
+  try { p = await snapShrink(file); } catch (err) { alert(`사진을 열지 못했습니다.\n\n원인: ${err.message}`); return; }
+  if (gen.photo) URL.revokeObjectURL(gen.photo.url);
+  gen.photo = p;
+  snapGo();
+}
+async function snapGo() {
+  if (gen.loading || !gen.photo || !(await ensureAccess(true))) return;
+  gen.model = $('#snapModel').value || 'auto';
+  const ph = gen.photo;
+  Object.assign(gen, { item: null, loading: true, err: '', picks: {}, saved: '', sel: new Set() });
+  genShow();
+  try {
+    const r = await aiAskFetch({ task: 'photo', image: ph.data, mime: 'image/jpeg', note: $('#snapNote').value.trim(), model: gen.model });
+    if (gen.photo !== ph) return;
+    const d = r.data || {};
+    d.questions = aiList(d.questions).slice(0, 8);
+    gen.item = { ...d, kind: d.part, part: 'photo', at: r.at, model: r.model,
+      dict: new Set(String(d.seg || '').split(/[|\s]+/).map((w) => w.replace(/[^\p{Script=Han}]/gu, '')).filter((w) => [...w].length > 1)) };
+  } catch (err) {
+    if (err.status === 401) authLost();
+    gen.err = err.status === 413 ? '사진이 너무 큽니다. 다른 사진으로 해 주세요.' : aiErrorText(err);
+  } finally {
+    gen.loading = false;
+    genShow();
+  }
+}
+const snapChoice = (q) => (q.options || []).filter(has).length >= 2 && /^[A-H]$/.test(String(q.answer || '').trim());
+function snapQ(q) {
+  const ans = String(q.answer || '').trim(), choice = snapChoice(q);
+  const opts = choice ? `<div class="gen-opts">${q.options.map((o, k) => {
+    const v = 'ABCDEFGH'[k];
+    return `<div class="gen-opt${v === ans ? ' ok' : ' dim'}"><span class="L">${v}</span><span class="zh">${genZh(o)}</span></div>`;
+  }).join('')}</div>` : '';
+  const why = aiList(q.wrong).filter((w) => has(w.why));
+  return `<div class="gen-q">${has(q.q) || has(q.no) ? `<p class="gen-qq${has(q.no) ? '' : ' solo'}">${has(q.no) ? `<span class="s-no">${esc(q.no)}</span>` : ''}<span class="zh">${genZh(q.q)}</span></p>` : ''}${opts}
+    <div class="gen-res"><p><span class="ok">정답 ${choice ? esc(ans) : `<span class="zh">${genZh(ans)}</span>`}</span>${q.sure === 'low' ? ' <small class="muted">· 확실하지 않음</small>' : ''}</p>
+    ${has(q.explain) ? `<p class="q-exp">${nl2br(q.explain)}</p>` : ''}
+    ${why.length ? `<ul class="snap-why">${why.map((w) => `<li><b>${esc(w.opt)}</b> ${esc(w.why)}</li>`).join('')}</ul>` : ''}</div></div>`;
+}
+function snapShow() {
+  const it = gen.item;
+  $('#snapGo').hidden = !gen.photo || gen.loading;
+  const save = $('#genSave');
+  save.hidden = !it;
+  save.disabled = gen.saved;
+  save.textContent = gen.saved ? `「${gen.saved}」에 넣음 ✓` : 'AI 문제 학습지에 넣기';
+  const thumb = (big) => gen.photo ? `<img class="snap-thumb${big ? ' big' : ''}" src="${gen.photo.url}" alt="보낸 사진">` : '';
+  let html;
+  if (gen.loading) html = `${thumb(1)}<p class="gen-wait">AI가 사진 속 문제를 푸는 중… <small>(10~40초)</small></p>`;
+  else if (gen.err) html = `${thumb(1)}<p class="gen-err">${nl2br(gen.err)}</p>`;
+  else if (!it) html = `<p class="gen-wait">문제집 사진을 찍거나 골라 주세요.${touchy() ? '' : '<br><small>Ctrl+V로 붙여 넣어도 됩니다.</small>'}</p>`;
+  else {
+    const write = it.kind === 'write' || (!it.questions.length && has(it.prompt));
+    const body = write
+      ? `${has(it.prompt) ? `<p class="gen-prompt zh">${genZh(it.prompt)}</p>` : ''}${has(it.ko) ? `<p class="muted gen-ko">${esc(it.ko)}</p>` : ''}
+        ${has(it.hints) ? `<div class="hints">${String(it.hints).split(/[,，、]/).filter(has).map((h) => `<span class="chip zh">${esc(h.trim())}</span>`).join('')}</div>` : ''}
+        <div class="ai-row"><span class="lbl">모범답안</span><p class="zh gen-script">${genZh(it.answer)} ${genSayBtn('answer')}</p></div>`
+      : `${has(it.title) ? `<p class="gen-title zh">${esc(it.title)}</p>` : ''}${has(it.passage) ? `<p class="zh gen-passage">${genZh(it.passage)}</p>` : ''}
+        ${has(it.translation) ? `<details class="pic-ans"><summary>해석 보기</summary><p>${nl2br(it.translation)}</p></details>` : ''}
+        ${it.questions.map(snapQ).join('') || '<p class="muted">사진에서 문제를 찾지 못했습니다.</p>'}`;
+    html = `${thumb()}<p class="gen-meta">${esc(labelOf(SNAP_PARTS, it.kind))}${it.kind === 'listen' ? ' · 소리 없이 보기만 보고 고름' : ''}<span>낱말을 누르면 단어장에 넣을 수 있음</span></p>
+      ${has(it.note) ? `<p class="gen-err">${esc(it.note)}</p>` : ''}${body}`;
+  }
+  $('#genBody').innerHTML = html;
+  genPaintWords();
+}
+// 사진 문제를 학습지 L에: 듣기 → 듣기 칸 (대본 없음), 쓰기 → 쓰기 칸, 그 밖 → 독해 지문 하나
+function snapInsert(L, it) {
+  const exp = (q) => [q.explain, ...aiList(q.wrong).filter((w) => has(w.why)).map((w) => `${w.opt}: ${w.why}`), q.sure === 'low' ? '(AI가 확신하지 못함)' : ''].filter(has).join('\n');
+  const opts = (q) => snapChoice(q) ? [...q.options.slice(0, 4).map(String), '', '', '', ''].slice(0, 4) : ['', '', '', ''];
+  const ans = (q) => snapChoice(q) ? String(q.answer).trim() : '';
+  const exp2 = (q) => snapChoice(q) ? exp(q) : [`정답: ${q.answer}`, exp(q)].filter(has).join('\n');
+  const qText = (q) => [has(q.no) ? `${q.no}.` : '', q.q].filter(has).join(' ');
+  if (it.kind === 'write' || (!it.questions.length && has(it.prompt))) {
+    const w100 = it.target > 0 && it.target <= 120;
+    const w = { ...blank.writing(), kind: w100 ? 'essay100' : 'essay200', label: w100 ? '100자 서술' : '200자 서술', guide: '사진 문제',
+      target: it.target || (w100 ? 100 : 200), prompt: [it.prompt, it.ko].filter(has).join('\n'), hints: it.hints || '', answer: it.answer || '' };
+    const i = L.writing.findIndex((x) => x.kind === w.kind && !has(x.prompt) && !has(x.mine));
+    if (i >= 0) L.writing[i] = w; else L.writing.push(w);
+  } else if (it.kind === 'listen') {
+    for (const q of it.questions) {
+      const x = { ...blank.listening(), question: qText(q), options: opts(q), answer: ans(q), explain: exp2(q) };
+      const i = L.listening.findIndex((y) => !has(y.question) && !has(y.script) && !y.options.some(has) && !y.audio?.id);
+      if (i >= 0) L.listening[i] = x; else L.listening.push(x);
+    }
+  } else {
+    const P = { title: it.title || '', passage: it.passage || '', translation: it.translation || '',
+      questions: it.questions.map((q) => ({ ...blank.question(), q: qText(q), options: opts(q), answer: ans(q), explain: exp2(q) })) };
+    const R = L.reading;
+    if (!has(R.passage) && !has(R.title) && !R.questions.some((x) => has(x.q) || x.options.some(has))) L.reading = P;
+    else (L.readingMore = L.readingMore || []).push(P);
+  }
+}
+$('#snapFile')?.addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; snapFile(f); });
+$('#snapCam')?.addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; snapFile(f); });
+// PC: 사진 창에서 Ctrl+V로 붙여 넣기
+document.addEventListener('paste', (e) => {
+  if (gen.mode !== 'photo' || !$('#genDialog')?.open || e.target.id === 'snapNote') return;
+  const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type));
+  if (f) { e.preventDefault(); snapFile(f); }
+});
+// ＋ 버튼: 펼치고 접기 (바깥을 누르면 접힘)
+function fabToggle(open) {
+  const f = $('#aiFab');
+  if (!f) return;
+  const on = open ?? !f.classList.contains('open');
+  f.classList.toggle('open', on);
+  $('#genFab').setAttribute('aria-expanded', on ? 'true' : 'false');
+}
+document.addEventListener('click', (e) => { if (!e.target.closest?.('#aiFab')) fabToggle(false); }, true);
 // 설정 창 칸
 function aiSettings() {
   if (!web) return '';
@@ -4263,7 +4420,7 @@ function render() {
   renderShelf();
   updateFooter();
   syncPlayer();
-  const fab = $('#genFab');
+  const fab = $('#aiFab');
   if (fab) fab.hidden = !aiOn();
   document.querySelectorAll('.ai-only').forEach((el) => { el.hidden = !aiOn(); });
   if (undoRef !== state) checkpoint(); // 다른 학습지를 열면 되돌리기 기억을 비움
@@ -4561,8 +4718,25 @@ function handleAction(action, arg) {
       $('#newDialog').close();
       startNewLesson(true, newAiLesson);
       break;
+    case 'fab-toggle':
+      fabToggle();
+      break;
     case 'gen-open':
+      fabToggle(false);
       genOpen();
+      break;
+    case 'snap-open':
+      fabToggle(false);
+      snapOpen();
+      break;
+    case 'snap-pick':
+      $('#snapFile').click();
+      break;
+    case 'snap-cam':
+      $('#snapCam').click();
+      break;
+    case 'snap-go':
+      snapGo();
       break;
     case 'gen-go':
       genGo();

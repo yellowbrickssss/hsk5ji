@@ -396,7 +396,7 @@ if (isset($_GET['ai'])) {
     if ($method !== 'POST') failRequest(405, 'Method not allowed');
     $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
     if ($type !== 'application/json') failRequest(415, 'Expected application/json');
-    $body = json_decode((string) file_get_contents('php://input', false, null, 0, $what === 'tts-save' ? 16 * 1024 * 1024 : 64 * 1024));
+    $body = json_decode((string) file_get_contents('php://input', false, null, 0, $what === 'tts-save' ? 16 * 1024 * 1024 : ($what === 'ask' ? 8 * 1024 * 1024 : 64 * 1024)));
     if (!is_object($body)) failRequest(400, 'Invalid JSON');
 
     if ($what === 'config') {
@@ -749,11 +749,31 @@ if (isset($_GET['ai'])) {
         $user = "[문맥]\n" . $str($body->ctx ?? '', 3000) . "\n\n[단어] " . implode(', ', $items) . "\n\n"
             . "items: 단어마다 순서대로 w(단어 그대로), py(성조 부호 병음), pos(품사 한국어 한 글자: 명·동·형·부·양·대·수·개·접·조·감·성어 등), ko(문맥에 맞는 한국어 뜻, 짧게).";
         $schema = $S(['items' => $A($S(['w' => $T, 'py' => $T, 'pos' => $T, 'ko' => $T]))]);
+    } elseif ($task === 'photo') {
+        // 사진으로 풀기: 문제집 사진 → 문제 원문·정답·해설 (사진은 서버에 남기지 않음)
+        $img = is_string($body->image ?? null) ? $body->image : '';
+        if ($img === '' || !preg_match('#^[A-Za-z0-9+/]+=*$#D', $img)) failRequest(400, 'No image');
+        $photo = ['inlineData' => ['mimeType' => in_array($body->mime ?? '', ['image/png', 'image/webp'], true) ? $body->mime : 'image/jpeg', 'data' => $img]];
+        $note = $str($body->note ?? '', 100);
+        $system = "너는 한국인 학습자가 문제집을 찍어 보낸 HSK 5급(HSK 3.0) 문제를 풀어 주는 중국어 선생님이다. 설명은 한국어로, 중국어는 간체로 쓴다. 짧고 분명하게 쓴다. "
+            . "사진에 보이는 글자만 옮기고, 안 보이거나 흐린 곳은 지어내지 않는다.";
+        $user = ($note !== '' ? "[학습자 메모] $note → 이 문제만 푼다.\n" : "사진 속 문제를 모두 푼다 (6문제까지).\n")
+            . "part: listen(듣기: 대본 없이 보기만 있음)·read(독해·빈칸·문장 고르기 등)·write(쓰기)·other 중 하나.\n"
+            . "title: 지문 제목 (없으면 빈 문자열). passage: 사진 속 지문 원문 그대로 (문단은 줄바꿈, 없으면 빈 문자열). translation: passage의 한국어 해석 (없으면 빈 문자열).\n"
+            . "questions: 문제마다 no(사진 속 번호, 없으면 빈 문자열), q(질문 원문, 없으면 빈 문자열), options(보기 원문, 기호 없이 사진 순서대로), "
+            . "answer(정답 기호 A·B·C·D, 보기가 없는 문제면 정답 글), explain(왜 정답인지 한국어 두세 문장, 근거 문장 포함), wrong(정답 아닌 보기마다 opt 기호·why 틀린 이유 한 문장), sure(high·mid·low). "
+            . "듣기는 대본이 없으니 보기만 보고 고를 수 있는 만큼 고르고 sure는 low, explain에 그렇다고 쓴다.\n"
+            . "쓰기면 questions는 빈 배열, prompt(문제 원문), ko(문제의 한국어 뜻), hints(제시어, 쉼표 구분), target(요구 글자 수, 모르면 0), answer(모범답안 중국어, 문단은 줄바꿈). 쓰기가 아니면 이 다섯은 빈 문자열·0.\n"
+            . "seg: 지문·질문·보기·모범답안의 중국어를 낱말마다 | 로 나눈 것 (예: 我|昨天|去|图书馆|。). note: 사진이 흐리거나 잘린 곳이 있으면 한국어 한 줄 (없으면 빈 문자열).";
+        $schema = $S(['part' => ['type' => 'STRING', 'enum' => ['listen', 'read', 'write', 'other']], 'title' => $T, 'passage' => $T, 'translation' => $T,
+            'questions' => $A($S(['no' => $T, 'q' => $T, 'options' => $A($T), 'answer' => $T, 'explain' => $T, 'wrong' => $A($S(['opt' => $T, 'why' => $T])),
+                'sure' => ['type' => 'STRING', 'enum' => ['high', 'mid', 'low']]])),
+            'prompt' => $T, 'ko' => $T, 'hints' => $T, 'target' => ['type' => 'INTEGER'], 'answer' => $T, 'seg' => $T, 'note' => $T]);
     } else failRequest(400, 'Unknown task');
     // 문제 만들기·단어 채우기는 창에서 고른 모델. 'auto' = 값싼 모델부터, 한도·오류면 다음 모델로 (유료 Pro는 마지막)
     $model = $conf['model'];
     $tryModels = [$model];
-    $pickable = $task === 'gen' || $task === 'words';
+    $pickable = $task === 'gen' || $task === 'words' || $task === 'photo';
     if ($pickable && ($body->model ?? '') === 'auto') { $model = 'auto'; $tryModels = aiAuto($conf['models'] ?? []) ?: [$conf['model']]; }
     elseif ($pickable && is_string($body->model ?? null) && in_array($body->model, (array) ($conf['models'] ?? []), true)) $tryModels = [$model = $body->model];
 
@@ -762,7 +782,7 @@ if (isset($_GET['ai'])) {
     $jobDir = $dir . '/ai-jobs';
     if (!is_dir($jobDir)) @mkdir($jobDir, 0750);
     foreach ((array) @glob($jobDir . '/*') as $f) if (@filemtime($f) < time() - 2 * 86400) @unlink($f);
-    $job = $jobDir . '/' . sha1($model . '|' . $system . '|' . $user);
+    $job = $jobDir . '/' . sha1($model . '|' . $system . '|' . $user . (isset($photo) ? '|' . sha1($photo['inlineData']['data']) : ''));
     clearstatcache();
     if (!empty($body->again) && !is_file("$job.lock")) @unlink("$job.json");
     if (is_file("$job.json")) { readfile("$job.json"); exit; }
@@ -776,7 +796,7 @@ if (isset($_GET['ai'])) {
         @touch("$job.lock");
         [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($model) . ':generateContent', $conf['key'], [
             'systemInstruction' => ['parts' => [['text' => $system]]],
-            'contents' => [['role' => 'user', 'parts' => [['text' => $user]]]],
+            'contents' => [['role' => 'user', 'parts' => isset($photo) ? [$photo, ['text' => $user]] : [['text' => $user]]]],
             'generationConfig' => ['responseMimeType' => 'application/json', 'responseSchema' => $schema],
         ], 280);
         if ($st === 200 || !in_array($st, [0, 429, 500, 503, 504], true)) break;

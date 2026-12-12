@@ -179,10 +179,26 @@
 </dialog>
 
 <!-- 문제 만들기 (AI 도우미가 켜져 있을 때만) -->
-<button type="button" class="gen-fab no-print" id="genFab" data-action="gen-open" title="문제 만들기" aria-label="문제 만들기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/><path d="M4 20h5"/></svg></button>
+<!-- AI 버튼: ＋를 누르면 사진으로 풀기 · 문제 만들기 -->
+<div class="ai-fab no-print" id="aiFab" hidden>
+  <div class="ai-fab-menu">
+    <button type="button" class="ai-fab-sub" data-action="snap-open" title="사진으로 풀기" aria-label="사진으로 풀기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></button>
+    <button type="button" class="ai-fab-sub" data-action="gen-open" title="문제 만들기" aria-label="문제 만들기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/><path d="M4 20h5"/></svg></button>
+  </div>
+  <button type="button" class="gen-fab" id="genFab" data-action="fab-toggle" title="AI" aria-label="AI 메뉴" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+</div>
+<input type="file" id="snapFile" accept="image/*" hidden>
+<input type="file" id="snapCam" accept="image/*" capture="environment" hidden>
 <dialog class="key-dialog set-dialog no-print" id="genDialog" aria-labelledby="genTitle">
   <h3 id="genTitle">문제 만들기</h3>
-  <div class="gen-bar">
+  <div class="gen-bar snap-bar" id="snapBar" hidden>
+    <button type="button" class="mini snap-cam" data-action="snap-cam">사진 찍기</button>
+    <button type="button" class="mini ghost" data-action="snap-pick">사진 고르기</button>
+    <input class="f" id="snapNote" maxlength="40" placeholder="몇 번만? (비우면 전부)" aria-label="풀 문제 번호">
+    <select class="f" id="snapModel" aria-label="풀이 모델"></select>
+    <button type="button" class="mini key-submit" id="snapGo" data-action="snap-go" hidden>다시 풀기</button>
+  </div>
+  <div class="gen-bar" id="genBar">
     <select class="f" id="genPart" aria-label="분야"></select>
     <select class="f" id="genModel" aria-label="출제 모델"></select>
     <button type="button" class="mini key-submit" id="genGo" data-action="gen-go">문제 풀기</button>
