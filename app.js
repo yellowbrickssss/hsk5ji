@@ -1154,10 +1154,18 @@ async function openShares(fresh = '') {
   if (!dlg.open) dlg.showModal();
   if (fresh) $('#shareLink').select();
 }
+// 공유 창이 떠 있으면 아래 상태 줄이 가려지므로, 누른 「복사」 버튼 글자로 잠깐 알려 줍니다.
 async function copyShare(code) {
+  const btn = [...document.querySelectorAll('#sharesBody [data-action="share-copy"]')].find((b) => (b.dataset.arg || '') === (code || ''));
   const url = code ? await shareUrl(code) : $('#shareLink').value;
-  try { await navigator.clipboard.writeText(url); setStatus('링크를 복사했어요'); }
-  catch (_) { prompt('링크를 복사해 주세요', url); }
+  let ok = false;
+  try { await navigator.clipboard.writeText(url); ok = true; } catch (_) {
+    const t = document.createElement('textarea'); t.value = url; ($('#sharesDialog') || document.body).append(t); t.select();
+    try { ok = document.execCommand('copy'); } catch (_) {} t.remove();
+  }
+  if (!ok) { prompt('링크를 복사해 주세요', url); return; }
+  if (btn) { btn.textContent = '복사됨'; clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = '복사'; }, 1200); }
+  else setStatus('링크를 복사했어요');
 }
 async function removeShare(code) {
   if (!confirm('이 링크를 지울까요? 받은 사람도 더 볼 수 없게 돼요.')) return;
