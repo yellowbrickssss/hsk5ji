@@ -1313,8 +1313,10 @@ function needBackupBar() {
 // 음성 목록은 늦게 채워지는 일이 많아(안드로이드), 비어 있으면 voiceschanged를 1.5초까지 기다립니다.
 // 기기 언어와 상관없이 중국어 음성을 직접 고릅니다: 기기 안에 받아 둔 음성(localService)을 먼저.
 // 소리를 낼 수 없으면 알림창으로 한 번 알려 주고, 원인을 찾을 수 있게 음성 목록 요약을 덧붙입니다.
+// 음성 언어 이름은 기기마다 zh-CN · zh_CN · cmn-Hans-CN 처럼 달라서, 언어 이름이나 음성 이름으로 찾습니다.
+const isZhVoice = (x) => /^(zh|cmn)([-_]|$)/i.test(x.lang) || /chinese|mandarin|中文|普通话|國語|国语|중국어/i.test(x.name);
 const zhVoice = () => {
-  const vs = speechSynthesis.getVoices().filter((x) => /^(zh|cmn)\b/i.test(x.lang));
+  const vs = speechSynthesis.getVoices().filter(isZhVoice);
   const mainland = (x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang);
   return vs.find((x) => mainland(x) && x.localService) || vs.find(mainland) || vs.find((x) => x.localService) || vs[0];
 };
@@ -1324,8 +1326,9 @@ function ttsWarn(msg, why = '') {
   if (ttsWarned) return;
   ttsWarned = true;
   const vs = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
-  const zh = vs.filter((x) => /^(zh|cmn)\b/i.test(x.lang));
-  alert(`${msg}\n\n[확인용] 음성 ${vs.length}개 · 중국어 ${zh.length}개${zh.length ? ` (${zh.slice(0, 3).map((x) => x.lang + (x.localService ? '' : ' 온라인')).join(', ')})` : ''}${why ? ` · ${why}` : ''}`);
+  const zh = vs.filter(isZhVoice);
+  const langs = [...new Set(vs.map((x) => x.lang))].slice(0, 6).join(', ');
+  alert(`${msg}\n\n[확인용] 음성 ${vs.length}개 · 중국어 ${zh.length}개${zh.length ? ` (${zh.slice(0, 3).map((x) => x.lang + (x.localService ? '' : ' 온라인')).join(', ')})` : vs.length ? ` (예: ${langs})` : ''}${why ? ` · ${why}` : ''}`);
 }
 const voicesReady = () => new Promise((resolve) => {
   if (speechSynthesis.getVoices().length) return resolve();
@@ -1363,7 +1366,7 @@ async function speak(raw, retry = false) {
     if (!retry) { await waitVoices(2000); if (gen === speakGen) speak(raw, true); }
     else ttsWarn(noVoiceText, why);
   };
-  if (!v && speechSynthesis.getVoices().length) { again('중국어 음성 없음'); return; } // 목록에 중국어가 아직 없음 → 잠깐 뒤 다시
+  // 목록에서 중국어 음성을 못 찾아도 그냥 zh-CN으로 읽어 봅니다 (엔진이 알아서 고르는 기기가 많음). 실패하면 아래에서 알림.
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
   u.rate = 0.9;
