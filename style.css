@@ -231,6 +231,8 @@ details.ctx .passage { margin-top: 8px; font-size: 15px; line-height: 1.8; box-s
 .shelf-meta span { font: 500 11px var(--mono); color: var(--muted); white-space: nowrap; }
 .shelf-del { flex: none; margin-right: 8px; }
 @media (hover: hover) { .shelf-del:hover { background: var(--ng); border-color: var(--ng); color: #fff; } }
+.shelf-pages { display: flex; justify-content: center; align-items: center; gap: 12px; margin-top: 14px; font: 500 12px var(--mono); color: var(--muted); }
+.shelf-pages .mini:disabled { opacity: .3; cursor: default; }
 
 /* ---------- 노트 종이 ---------- */
 .paper {

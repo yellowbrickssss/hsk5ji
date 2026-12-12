@@ -413,7 +413,7 @@ function persist() {
     const lesson = isReviewing() && draftState ? draftState : state;
     // 복습 중이면 복습 상태도 함께 저장해 새로고침 뒤에 그대로 이어 갑니다.
     const review = isReviewing() ? { session: reviewSession, lesson: state, draftUi } : null;
-    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}) }));
+    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}), ...(Array.isArray(x.hz) ? { hz: x.hz } : {}) }));
     localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
   } catch (e) {
@@ -4368,6 +4368,7 @@ document.addEventListener('submit', async (e) => {
 function updateFooter() {
   $('#footText').textContent = `我的中文本 · ${(state.meta.date || '').replace(/-/g, '.')}${has(state.meta.title) ? ' · ' + state.meta.title : ''}`;
 }
+const SHELF_PER_PAGE = 5;
 function renderShelf() {
   const el = $('#shelf');
   if (!el) return;
@@ -4389,16 +4390,21 @@ function renderShelf() {
   const groupKey = (x) => entryLid(x) || (untitled.has(base(x.title)) ? x.id : `${x.date}|${base(x.title)}`);
   const groups = new Map();
   library.forEach((x) => groups.set(groupKey(x), (groups.get(groupKey(x)) || 0) + 1));
-  const items = filtered.length
-    ? filtered.map((item) => {
-      const vocab = entryIsVocab(item);
-      const dupN = groups.get(groupKey(item)) || 1;
-      // 제목을 누르면 그 학습지가 열림 (단어 학습지는 단어 화면으로). 학습 모드는 위 도구 막대에서.
-      return `<article class="shelf-item${vocab ? ' is-vocab' : ''}">
+  const row = (item) => {
+    const vocab = entryIsVocab(item);
+    const dupN = groups.get(groupKey(item)) || 1;
+    // 제목을 누르면 그 학습지가 열림 (단어 학습지는 단어 화면으로). 학습 모드는 위 도구 막대에서.
+    return `<article class="shelf-item${vocab ? ' is-vocab' : ''}">
         <button type="button" class="shelf-open" data-action="load-archive" data-arg="${item.id}"><span class="shelf-meta"><strong>${vocab ? '<em class="kind-tag">단어</em>' : item.kind === 'free' ? '<em class="kind-tag">노트</em>' : ''}${dupN > 1 ? `<em class="kind-tag dup-tag" title="같은 학습지로 보이는 기록이 ${dupN}개 있습니다. 내용을 확인하고 필요 없는 것을 삭제하십시오.">중복 ${dupN}</em>` : ''}${esc(item.title || '제목 없음')}</strong><span>${esc((item.date || '').replace(/-/g, '.'))}</span></span></button>
         <button type="button" class="mini ghost shelf-del" data-action="delete-archive" data-arg="${item.id}">삭제</button>
       </article>`;
-    }).join('')
+  };
+  // 한 쪽에 5개씩, 아래 ‹ › 로 넘김
+  const pages = Math.max(1, Math.ceil(filtered.length / SHELF_PER_PAGE));
+  ui.shelfPage = Math.min(Math.max(0, ui.shelfPage | 0), pages - 1);
+  const items = filtered.length
+    ? filtered.slice(ui.shelfPage * SHELF_PER_PAGE, (ui.shelfPage + 1) * SHELF_PER_PAGE).map(row).join('')
+      + (pages > 1 ? `<nav class="shelf-pages"><button type="button" class="mini ghost" data-action="shelf-page" data-arg="${ui.shelfPage - 1}"${ui.shelfPage ? '' : ' disabled'} aria-label="이전">‹</button><span>${ui.shelfPage + 1} / ${pages}</span><button type="button" class="mini ghost" data-action="shelf-page" data-arg="${ui.shelfPage + 1}"${ui.shelfPage < pages - 1 ? '' : ' disabled'} aria-label="다음">›</button></nav>` : '')
     : `<p class="empty">기록 없음</p>`;
   if (!el.querySelector('.shelf-search')) {
     el.innerHTML = `<div class="shelf-head"><h3>학습기록 보관함</h3><button class="mini ghost" data-action="toggle-shelf">닫기</button></div>
@@ -4874,8 +4880,15 @@ function handleAction(action, arg) {
       break;
     case 'shelf-kind':
       ui.shelfKind = arg;
+      ui.shelfPage = 0;
       persist();
       renderShelf();
+      break;
+    case 'shelf-page':
+      ui.shelfPage = +arg;
+      persist();
+      renderShelf();
+      $('#shelf').scrollTop = 0;
       break;
     case 'toggle-shelf': {
       const open = !ui.shelfOpen;
@@ -5214,7 +5227,7 @@ document.addEventListener('input', (e) => {
     }
   } else if (el.dataset.ui) {
     ui[el.dataset.ui] = el.type === 'checkbox' ? el.checked : el.value;
-    if (el.dataset.ui === 'shelfDateQuery' || el.dataset.ui === 'shelfTitleQuery') renderShelf();
+    if (el.dataset.ui === 'shelfDateQuery' || el.dataset.ui === 'shelfTitleQuery') { ui.shelfPage = 0; renderShelf(); }
     else if ('rerender' in el.dataset) render();
     else applyUi();
     scheduleSave();

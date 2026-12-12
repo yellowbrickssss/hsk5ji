@@ -70,14 +70,18 @@
   }
 
   /* ---------- 쌓인 양: 단어 · 문장 · 학습지 ---------- */
-  // 단어 = 지금까지 적은 한자 단어 (외움 기록, 같은 단어는 하나). 문장 = 학습지마다 적은 문장 합계.
-  // 서버 사이트는 오래된 기록 내용을 이 기기에 두지 않으므로 서버 목록의 문장 수(sents)를 씁니다.
+  // 단어 = 학습지에 적은 단어 (같은 단어는 하나). 문장 = 학습지마다 적은 문장 합계.
+  // 서버 사이트는 오래된 기록 내용을 이 기기에 두지 않으므로 서버 목록의 단어 목록(hz)·문장 수(sents)를 씁니다.
   {
     const lid = meta.lid || '';
     const cur = data.session?.archiveId || '';
     const others = library.filter((x) => x && !(lid && (x.lid || x.lesson?.meta?.lid) === lid) && x.id !== cur);
     const sents = count(lesson.sentences, 'zh') + others.reduce((n, x) => n + (x.lesson ? count(x.lesson.sentences, 'zh') : Number(x.sents) || 0), 0);
-    const wordN = Object.keys(data.marks && typeof data.marks === 'object' ? data.marks : {}).length;
+    const hz = new Set();
+    const addWords = (L) => list(L?.words).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) hz.add(h); });
+    addWords(lesson);
+    others.forEach((x) => (x.lesson ? addWords(x.lesson) : list(x.hz).forEach((h) => hz.add(String(h)))));
+    const wordN = hz.size;
     const sheets = library.filter((x) => x && x.kind !== 'vocab').length;
     const parts = [['단어', wordN], ['문장', sents], ['학습지', sheets]].filter(([, n]) => n > 0);
     if (parts.length) {

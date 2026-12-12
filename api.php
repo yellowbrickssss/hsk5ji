@@ -1046,6 +1046,10 @@ function archiveMeta($e) {
     $n = 0;
     foreach ((array) ($e->lesson->sentences ?? []) as $s) if (is_object($s) && trim((string) ($s->zh ?? '')) !== '') $n++;
     $meta['sents'] = $n;
+    // 적은 단어(한자) 목록: 홈 화면에서 기기마다 같은 단어 수를 세도록 (같은 단어는 하나)
+    $hz = [];
+    foreach ((array) ($e->lesson->words ?? []) as $w) if (is_object($w) && ($h = trim((string) ($w->hanzi ?? ''))) !== '') $hz[$h] = 1;
+    $meta['hz'] = array_map('strval', array_keys($hz));
     return (object) $meta;
 }
 
@@ -1152,7 +1156,7 @@ if (isset($_GET['archive'])) {
         // 문장 수가 없는 예전 목록은 한 번만 채웁니다
         $fill = false;
         foreach ($index as $i => $m) {
-            if (!is_object($m) || isset($m->sents) || !$validId($m->id ?? null)) continue;
+            if (!is_object($m) || (isset($m->sents) && isset($m->hz)) || !$validId($m->id ?? null)) continue;
             $e = readJsonFile("$adir/{$m->id}.json");
             if (is_object($e)) { $index[$i] = archiveMeta($e); $fill = true; }
         }
