@@ -984,6 +984,10 @@ function archiveMeta($e) {
     if (isset($e->kind) && is_string($e->kind) && preg_match('/^[a-z]{1,16}$/D', $e->kind)) $meta['kind'] = $e->kind;
     // 같은 학습지를 기기마다 따로 보관해도 한 기록으로 모이게 하는 학습지 id
     if (isset($e->lid) && is_string($e->lid) && preg_match('/^l_[a-z0-9]{4,40}$/D', $e->lid)) $meta['lid'] = $e->lid;
+    // 문장 수 (홈 화면 합계용: 내용 없이 목록만 받는 기기에서도 셀 수 있게)
+    $n = 0;
+    foreach ((array) ($e->lesson->sentences ?? []) as $s) if (is_object($s) && trim((string) ($s->zh ?? '')) !== '') $n++;
+    $meta['sents'] = $n;
     return (object) $meta;
 }
 
@@ -1087,6 +1091,14 @@ if (isset($_GET['archive'])) {
     if (file_exists($indexFile)) {
         $index = json_decode((string) @file_get_contents($indexFile));
         if (!is_array($index)) failRequest(500, 'Cannot read archive');
+        // 문장 수가 없는 예전 목록은 한 번만 채웁니다
+        $fill = false;
+        foreach ($index as $i => $m) {
+            if (!is_object($m) || isset($m->sents) || !$validId($m->id ?? null)) continue;
+            $e = readJsonFile("$adir/{$m->id}.json");
+            if (is_object($e)) { $index[$i] = archiveMeta($e); $fill = true; }
+        }
+        if ($fill && !writeJson($adir, $indexFile, $index)) failRequest(500, 'Cannot save archive index');
     } else {
         // 예전 형식(archive.json 한 파일)을 기록별 파일로 옮깁니다. 원본은 지우지 않습니다.
         $index = [];

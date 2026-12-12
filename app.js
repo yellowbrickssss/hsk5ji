@@ -402,7 +402,7 @@ function persist() {
     const lesson = isReviewing() && draftState ? draftState : state;
     // 복습 중이면 복습 상태도 함께 저장해 새로고침 뒤에 그대로 이어 갑니다.
     const review = isReviewing() ? { session: reviewSession, lesson: state, draftUi } : null;
-    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}) }));
+    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}) }));
     localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
   } catch (e) {

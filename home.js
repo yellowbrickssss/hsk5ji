@@ -69,6 +69,23 @@
       : library.length ? `빈 학습지 · 보관 ${library.length}개` : '단어 · 듣기 · 독해 · 쓰기를 한 장에';
   }
 
+  /* ---------- 쌓인 양: 단어 · 문장 · 학습지 ---------- */
+  // 단어 = 지금까지 적은 한자 단어 (외움 기록, 같은 단어는 하나). 문장 = 학습지마다 적은 문장 합계.
+  // 서버 사이트는 오래된 기록 내용을 이 기기에 두지 않으므로 서버 목록의 문장 수(sents)를 씁니다.
+  {
+    const lid = meta.lid || '';
+    const cur = data.session?.archiveId || '';
+    const others = library.filter((x) => x && !(lid && (x.lid || x.lesson?.meta?.lid) === lid) && x.id !== cur);
+    const sents = count(lesson.sentences, 'zh') + others.reduce((n, x) => n + (x.lesson ? count(x.lesson.sentences, 'zh') : Number(x.sents) || 0), 0);
+    const wordN = Object.keys(data.marks && typeof data.marks === 'object' ? data.marks : {}).length;
+    const sheets = library.filter((x) => x && x.kind !== 'vocab').length;
+    const parts = [['단어', wordN], ['문장', sents], ['학습지', sheets]].filter(([, n]) => n > 0);
+    if (parts.length) {
+      $('#stats').innerHTML = parts.map(([l, n]) => `${l} <b>${n.toLocaleString()}</b>`).join('<span>·</span>');
+      $('#stats').hidden = false;
+    }
+  }
+
   /* ---------- 처음 온 사람 안내 ---------- */
   const welcomeKey = KEY + '.welcomed';
   const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

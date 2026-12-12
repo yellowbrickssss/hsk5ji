@@ -1172,6 +1172,11 @@ body.is-ios .ios-only { display: inline; }
 }
 .home-enter-go svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
 
+/* 쌓인 양 한 줄 */
+.home-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 12px; padding: 0 2px; font-size: 13px; color: var(--muted); }
+.home-stats b { font: 600 15px var(--mono); color: var(--ink); }
+.home-stats span { color: #bbb; }
+
 /* 아이콘 바로 가기 */
 .home-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 8px; margin-top: 26px; }
 .app-ic {
