@@ -592,6 +592,9 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .wrong-in.on { border: 1px solid var(--ng); color: #fff; background: var(--ng); }
 .wrong-in.on input { accent-color: #fff; }
 .q.is-wrong { box-shadow: inset 3px 0 0 var(--ng); padding-left: 10px; }
+/* 모아 복습: 오답이 풀린 문제는 외운 단어처럼 흐리게 (다음에 열 때는 빠짐) */
+.q.is-done .q-q { color: #aaa; text-decoration: line-through; text-decoration-color: var(--banana-line); text-decoration-thickness: 2px; }
+.q.is-done .opts { opacity: .55; }
 .q-result { display: none; margin: 8px 0 0 42px; font-size: 14px; }
 .q.is-checked .q-result { display: block; }
 .q-exp { margin: 4px 0 0; color: #444; font-size: 13px; }
@@ -868,6 +871,8 @@ body:not(.has-server) .server-only { display: none; }
   .study-tbl .hz { font-size: 15pt; }
   .col-known { display: none; }
   tr.is-known .hz, tr.is-known .hm { color: var(--ink); }
+  .q.is-done .q-q { color: var(--ink); text-decoration: none; }
+  .q.is-done .opts { opacity: 1; }
 
   /* 화면에서 가려 둔 칸도 출력 시에는 모두 보이게 */
   .hp, .hm { background: none !important; }

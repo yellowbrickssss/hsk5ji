@@ -1657,8 +1657,8 @@ function studyWords() {
     wordTools() + studyWordTable('words', orderedWords(list))
   );
 }
-function studyListening() {
-  const list = state.listening.map((q, i) => ({ q, i })).filter((x) => has(x.q.question) || has(x.q.script));
+function studyListening(show = () => true) {
+  const list = state.listening.map((q, i) => ({ q, i })).filter((x) => (has(x.q.question) || has(x.q.script)) && show(x.q));
   if (!list.length) return section('sec-listen', '02', '듣기 유형 훈련', '听力', empty('문항 없음'));
   const items = list.map(({ q, i }, n) => {
     const p = `listening.${i}`;
@@ -1676,8 +1676,9 @@ function studyListening() {
   }).join('');
   return section('sec-listen', '02', '듣기 유형 훈련', `听力 · ${list.length}문항`, items);
 }
-function readingQuestion(q, i, n) {
+function readingQuestion(q, i, n, tools = '') {
   return choiceCard(q, `reading.questions.${i}`, {
+    tools,
     no: n + 1,
     title: q.q,
     name: `q${i}`,
@@ -1695,7 +1696,8 @@ function choiceCard(q, p, { no, title, name, choices, meta = '', beforeOpts = ''
       <input type="radio" name="${name}" value="${v}" data-bind="${p}.mine" data-rerender${q.mine === v ? ' checked' : ''}>
       <span class="L">${v}</span>${label === null ? '' : `<span class="zh">${esc(label)}</span>`}
     </label>`).join('');
-  return `<div class="q${q.checked ? ' is-checked' : ''}${q.wrong ? ' is-wrong' : ''}">
+  const done = reviewSession?.collect && !q.wrong; // 모아 복습에서 오답이 풀린 문제는 흐리게
+  return `<div class="q${q.checked ? ' is-checked' : ''}${q.wrong ? ' is-wrong' : ''}${done ? ' is-done' : ''}">
     <p class="q-q"><span class="s-no">${no}</span>${esc(title)}</p>
     ${meta}
     <p class="q-exp exam-hide"><span class="lbl">오답 이력</span>${stats.list.length ? `총 ${stats.list.length}회 · 오답 ${stats.wrong}회` : '아직 기록 없음'}</p>
@@ -1866,15 +1868,16 @@ function collectLesson() {
       });
     }
     stats.push(st);
-    const wrong = (q) => q.wrong;
+    // 오답 표시된 문제 + 복습해서 오답이 풀린 문제(한 번이라도 틀렸던 것, 「복습한 오답도 보기」)
+    const wrong = (q) => q.wrong || q.attempts.includes('X');
     L.listening.forEach((q, i) => {
       if (!wrong(q)) return;
-      lesson.listening.push({ ...q, mine: '', checked: false, _wrong0: true, _base: q.attempts.length, _src: [{ id: e.id, path: `listening.${i}` }], _from: date });
+      lesson.listening.push({ ...q, mine: '', checked: false, _wrong0: q.wrong, _base: q.attempts.length, _src: [{ id: e.id, path: `listening.${i}` }], _from: date });
     });
     L.reading.questions.forEach((q, i) => {
       if (!wrong(q)) return;
       lesson.reading.questions.push({
-        ...q, mine: '', checked: false, _wrong0: true, _base: q.attempts.length, _src: [{ id: e.id, path: `reading.questions.${i}` }],
+        ...q, mine: '', checked: false, _wrong0: q.wrong, _base: q.attempts.length, _src: [{ id: e.id, path: `reading.questions.${i}` }],
         _from: date, _rtitle: L.reading.title, _passage: L.reading.passage,
       });
     });
@@ -1895,7 +1898,7 @@ async function startCollect(view = 'all') {
   if (!(await loadAllEntries())) return;
   const lesson = collectLesson();
   const nWords = lesson.words.filter((w) => !w.known).length;
-  const nWrong = lesson.listening.length + lesson.reading.questions.length;
+  const nWrong = [...lesson.listening, ...lesson.reading.questions].filter((q) => q.wrong).length;
   if (!nWords && !nWrong) {
     alert('못 외운 단어도, 틀린 문제도 없습니다!');
     setStatus(syncText);
@@ -1915,6 +1918,7 @@ async function startCollect(view = 'all') {
   ui.mode = 'study';
   ui.wordOrder = null;
   ui.collectAll = false;
+  ui.collectDone = false;
   ui.collectView = COLLECT_VIEWS.includes(view) ? view : 'all';
   syncText = view === 'wrong' ? '오답 복습 중' : '모아 복습 중';
   persist();
@@ -1973,14 +1977,16 @@ function writeBackCollected() {
   if (draftInSync) draftUi.session.archivedFp = fingerprint(draftState);
   return changed.size;
 }
+// 모아 복습에 보일 문제: 열 때 오답이던 것 (이번에 맞혀도 끝날 때까지는 흐리게 남음). 「복습한 오답도 보기」면 전부.
+const collectShown = (q) => !!ui.collectDone || q._wrong0 !== false;
 function collectReading() {
-  const list = state.reading.questions.map((q, i) => ({ q, i })).filter((x) => has(x.q.q));
+  const list = state.reading.questions.map((q, i) => ({ q, i })).filter((x) => has(x.q.q) && collectShown(x.q));
   if (!list.length) return '';
   // 문제마다 원래 지문을 접어서 붙여 둠
   const ctx = (q) => (has(q._passage)
     ? `<details class="ctx"><summary>지문 보기 · ${esc(q._rtitle || '제목 없음')}${q._from ? ` · ${esc(q._from.replace(/-/g, '.'))}` : ''}</summary><div class="passage zh">${nl2br(q._passage)}</div></details>`
     : '');
-  const items = list.map(({ q, i }, n) => ctx(q) + readingQuestion(q, i, n)).join('');
+  const items = list.map(({ q, i }, n) => ctx(q) + readingQuestion(q, i, n, wrongToggle(`reading.questions.${i}`, q))).join('');
   return section('sec-read', '03', '독해 오답', `阅读 · ${list.length}문항`, items);
 }
 function collectView() {
@@ -1995,14 +2001,20 @@ function collectView() {
     ? section('sec-words', '01', ui.collectAll ? '단어 전체' : '못 외운 단어', `生词 · ${words.length}개`,
       toggle + (words.length ? `${wordTools()}${studyWordTable('words', orderedWords(words))}` : empty('못 외운 단어가 없습니다')))
     : '';
-  const lsec = state.listening.length ? studyListening().replace('듣기 유형 훈련', '듣기 오답') : '';
-  const nWrong = state.listening.length + state.reading.questions.length;
+  const qs = [...state.listening, ...state.reading.questions];
+  const nWrong = qs.filter((q) => q._wrong0 !== false).length;
+  const doneBefore = qs.length - nWrong; // 열 때 이미 복습이 끝나 있던 오답
+  const doneToggle = doneBefore && !printing
+    ? `<div class="word-tools no-print"><label class="tb-check dark"><input type="checkbox" data-ui="collectDone" data-rerender${ui.collectDone ? ' checked' : ''}> 복습한 오답도 보기 (${doneBefore}개)</label></div>`
+    : '';
+  const lsec = state.listening.some(collectShown) ? studyListening(collectShown).replace('듣기 유형 훈련', '듣기 오답') : '';
   const view = COLLECT_VIEWS.includes(ui.collectView) ? ui.collectView : 'all';
   // 전체 / 단어만 / 오답만 전환 (인쇄할 때는 지금 보이는 것만 나감)
   const tab = (v, label, n) => `<button class="mini${view === v ? ' on' : ''}" data-action="collect-view" data-arg="${v}">${label} <small>${n}</small></button>`;
   const filter = printing ? '' : `<div class="word-tools no-print collect-filter"><span class="seg">${tab('all', '전체', all.filter((x) => !x.w._known0).length + nWrong)}${tab('words', '단어만', all.filter((x) => !x.w._known0).length)}${tab('wrong', '오답만', nWrong)}</span></div>`;
-  const wrongPart = nWrong ? lsec + collectReading() : section('sec-listen', '02', '오답', '错题', empty('틀린 문제가 없습니다 · 「학습」에서 정답 확인을 하다 틀리면 여기에 모입니다'));
-  return filter + (view === 'wrong' ? wrongPart : view === 'words' ? wsec || section('sec-words', '01', '못 외운 단어', '生词', empty('단어 없음')) : wsec + lsec + collectReading());
+  const qPart = doneToggle + lsec + collectReading();
+  const wrongPart = nWrong || ui.collectDone ? qPart : section('sec-listen', '02', '오답', '错题', doneToggle + empty('틀린 문제가 없습니다 · 「학습」에서 정답 확인을 하다 틀리면 여기에 모입니다'));
+  return filter + (view === 'wrong' ? wrongPart : view === 'words' ? wsec || section('sec-words', '01', '못 외운 단어', '生词', empty('단어 없음')) : wsec + qPart);
 }
 
 /* ========================= 단어 학습지 =========================
