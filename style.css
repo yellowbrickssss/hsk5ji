@@ -474,7 +474,7 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .vocab-bar-track span, .vc-progress span { display: block; height: 100%; background: var(--banana); }
 
 .vocab-add {
-  display: grid; grid-template-columns: 1.1fr 1.2fr 1.6fr .7fr 2fr auto; gap: 8px; align-items: end;
+  display: grid; grid-template-columns: 1.1fr 1.2fr .7fr 1.6fr 2fr auto; gap: 8px; align-items: end;
   padding: 12px; border: 2px solid var(--ink); border-radius: var(--r); background: var(--banana-soft); box-shadow: var(--pop);
 }
 .vocab-add .f { background: #fff; border-bottom: 1px solid var(--ink); padding: 6px 8px; }

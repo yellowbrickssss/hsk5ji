@@ -2406,8 +2406,8 @@ function vocabInput(list) {
     `<form class="vocab-add no-print" id="vocabAdd" autocomplete="off">
       <input class="f big zh" name="hanzi" placeholder="汉字" lang="zh-CN" aria-label="한자">
       <input class="f" name="pinyin" data-pinyin placeholder="병음 · ni3 hao3" spellcheck="false" aria-label="병음">
-      <input class="f" name="meaning" placeholder="뜻" aria-label="뜻">
       <input class="f va-pos" name="pos" placeholder="품사" aria-label="품사">
+      <input class="f" name="meaning" placeholder="뜻" aria-label="뜻">
       <input class="f zh va-ex" name="example" placeholder="예문" lang="zh-CN" aria-label="예문">
       <button class="mini va-go" type="submit">+ 추가</button>
     </form>
@@ -2882,6 +2882,9 @@ const BULK = {
   },
 };
 const HEADER_WORDS = /^(#|no\.?|번호|한자|汉字|단어|병음|拼音|중국어|原文|문장|문제|题目|정답|答案)$/i;
+// 품사처럼 보이는 칸: 명, 동사, 名, n., adj. … 「명·동」「名/动」처럼 여러 개도
+const POS_ONE = '(?:명사?|동사?|형용사|형|부사?|양사?|대사?|대명사|수사?|개사?|전치사|접속사|접|조사|감탄사|감|조동사|능원동사|수량사|의성어|성어|구|名词?|动词?|形容?词?|副词?|量词?|代词?|数词?|介词?|连词?|助词?|叹词?|拟声词|成语|短语|n|v|vt|vi|adj|adv|a|m|mw|pron|prep|conj|aux|int|num|cl)\\.?';
+const POS_LIKE = new RegExp(`^[(（\\[]?${POS_ONE}(?:\\s*[·・,，、/&+\\s]\\s*${POS_ONE})*[)）\\]]?$`, 'i');
 const bulkCfg = (key) => {
   const m = /^rq(\d+)$/.exec(key); // 추가 지문의 문제: rq1 → readingMore.0.questions
   return m ? { ...BULK.rq, path: `readingMore.${Number(m[1]) - 1}.questions` } : BULK[key];
@@ -2889,6 +2892,7 @@ const bulkCfg = (key) => {
 function bulkApply(key) {
   const cfg = bulkCfg(key);
   const text = $(`#bulk-${key}`).value;
+  let headSwap = false;
   const rows = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -2899,8 +2903,14 @@ function bulkApply(key) {
       if (/^\d+[.)]?$/.test(cells[0]) && cells.length > cfg.fields.length) cells.shift(); // 맨 앞 번호 칸 제거
       return cells;
     })
-    .filter((cells) => !cells.some((c) => HEADER_WORDS.test(c))) // 표 머리줄 제거
+    .filter((cells) => {
+      if (!cells.some((c) => HEADER_WORDS.test(c))) return true;
+      if (key === 'words') headSwap = cells.indexOf('뜻') >= 0 && cells.indexOf('품사') > cells.indexOf('뜻'); // 머리줄이 「뜻 | 품사」 순서면
+      return false; // 표 머리줄 제거
+    })
     .map((cells) => {
+      // 단어: 예전 순서(뜻 | 품사)로 붙여 넣어도 품사 칸을 알아보고 맞춰 넣습니다.
+      if (key === 'words' && (headSwap || (!POS_LIKE.test(cells[2] || '') && POS_LIKE.test(cells[3] || '')))) [cells[2], cells[3]] = [cells[3] || '', cells[2] || ''];
       const o = cfg.make();
       cfg.fields.forEach((f, i) => (o[f] = cells[i] || ''));
       if ('pinyin' in o) o.pinyin = numToTone(o.pinyin);
