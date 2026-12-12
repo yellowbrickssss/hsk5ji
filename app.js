@@ -3494,25 +3494,24 @@ async function listenSay(q) {
 // 낱개 ▶: 「전체 듣기」로 받아 둔 줄이 있으면 단어·예문 사이 쉼에서 잘라 그 부분만 Gemini 목소리로.
 // 아직 안 받은 줄은 새로 받지 않고 기기 음성 (음성 모델 하루 한도가 작아서)
 const cutMemo = new WeakMap(); // AudioBuffer → [단어 끝, 예문 시작] | null
-// 0.12초 넘는 쉼 가운데 길고 글자 비율로 본 자리(frac)에 가까운 것
-function lineCut(buf, frac = 0.3) {
+// 「단어。예문。」 소리에서 단어 끝: 단어 글자 수(n)로 본 범위(글자당 0.12~0.45초) 안의 가장 긴 쉼.
+// 범위 안에 쉼이 없으면 글자당 0.3초 자리에서 자름 (예문 속 쉼표 쉼을 단어 끝으로 잘못 고르지 않게)
+function lineCut(buf, n = 2) {
   if (cutMemo.has(buf)) return cutMemo.get(buf);
   const d = buf.getChannelData(0), win = Math.round(buf.sampleRate * 0.01);
   const rms = [];
   for (let o = 0; o + win <= d.length; o += win) { let e = 0; for (let j = o; j < o + win; j++) e += d[j] * d[j]; rms.push(Math.sqrt(e / win)); }
   const quiet = Math.max(0.003, Math.max(...rms) * 0.03);
-  let first = rms.findIndex((v) => v >= quiet), lastV = rms.length - 1;
-  while (lastV > 0 && rms[lastV] < quiet) lastV--;
-  const want = first + (lastV - first) * frac;
-  let best = null, bestScore = -Infinity, st = -1;
+  const first = Math.max(0, rms.findIndex((v) => v >= quiet));
+  const lo = first + n * 12, hi = first + n * 45 + 30;
+  let best = null, st = -1;
   rms.forEach((v, k) => {
-    if (v < quiet) { if (st < 0) st = k; }
-    else {
-      if (st > 0 && k - st >= 12) { const sc = (k - st) - 0.5 * Math.abs((st + k) / 2 - want); if (sc > bestScore) { bestScore = sc; best = [st, k]; } }
-      st = -1;
-    }
+    if (v < quiet) { if (st < 0) st = k; return; }
+    if (st > 0 && k - st >= 5 && st >= lo && st <= hi && (!best || k - st > best[1] - best[0])) best = [st, k];
+    st = -1;
   });
-  const cut = best && [(best[0] + 8) / 100, Math.max(0, best[1] - 5) / 100];
+  const at = first + n * 30;
+  const cut = best ? [Math.min(best[0] + 8, best[1]) / 100, Math.max(best[0], best[1] - 5) / 100] : at < rms.length - 20 ? [at / 100, at / 100] : null;
   cutMemo.set(buf, cut);
   return cut;
 }
@@ -3525,7 +3524,7 @@ async function saySegment(w, k) {
   let buf;
   try { [buf] = await fetchLines([line], { cachedOnly: true }); } catch (err) { return false; }
   if (gen !== speakGen) return true;
-  const cut = kinds.length > 1 ? lineCut(buf, (line.indexOf('。') + 1) / line.length) : null;
+  const cut = kinds.length > 1 ? lineCut(buf, Math.max(1, [...line.slice(0, line.indexOf('。'))].filter((c) => /\p{Script=Han}/u.test(c)).length)) : null;
   if (kinds.length > 1 && !cut) return false;
   const [a, b] = kinds.length < 2 ? [0, buf.duration] : at === 0 ? [0, cut[0]] : [cut[1], buf.duration];
   if ('speechSynthesis' in window) speechSynthesis.cancel();
