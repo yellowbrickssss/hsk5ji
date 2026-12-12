@@ -676,6 +676,9 @@ body.mode-edit .grade-print { display: none; }
 .key-q[hidden] { display: none; }
 /* 서버가 있는 사이트에서 접속하기 전: 학습지를 가림 (접속 창만 보임) */
 body.locked > :not(dialog) { visibility: hidden; }
+.key-remember { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 2px 0 8px; font: 600 13px var(--kr); color: var(--ink); cursor: pointer; }
+.key-remember input { width: 16px; height: 16px; margin: 0; accent-color: var(--banana); }
+.key-remember small { font-weight: 400; font-size: 12px; color: var(--muted); }
 .key-error { min-height: 1.4em; margin: 0 0 8px; font-size: 13px; color: var(--ng); }
 .key-tools { display: flex; justify-content: flex-end; gap: 8px; }
 .key-submit { background: var(--banana); font-weight: 700; padding: 4px 16px; }

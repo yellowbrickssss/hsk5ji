@@ -393,6 +393,7 @@ function undo(redo = false) {
 }
 function persist() {
   clearTimeout(saveTimer);
+  if (deviceWiped) return; // 접속 해제 직후: 지운 기록을 다시 쓰지 않음
   if (!undoField) checkpoint();
   if (SHARE) return;
   try {
@@ -729,10 +730,55 @@ function authLost() {
   if (web) unlock().then(() => startServerSync());
 }
 const authErrorText = () => '접속이 끊겼습니다 · 답을 다시 넣어 주십시오';
-// 접속 답: 기기마다 한 번 넣으면 기억합니다.
+// 접속 답: 「이 기기 기억하기」를 켜면 localStorage에 두고 30일 동안 다시 묻지 않습니다.
+// 끄면(공용 PC) 세션 쿠키에만 둬서 브라우저를 닫으면 풀리고, 다음에 열 때 이 기기에 남은 기록도 지웁니다(.temp).
 const keyKey = CONFIG.storageKey + '.key';
+const keyAtKey = keyKey + 'At';
+const tempKey = CONFIG.storageKey + '.temp';
+const KEY_DAYS = 30;
+const keyCookie = CONFIG.storageKey.replace(/\W/g, '_') + '_key';
+const keyCookiePath = location.pathname.replace(/[^/]*$/, '') || '/';
+const lsGet = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장소 사용 불가 */ } };
+const lsDel = (k) => { try { localStorage.removeItem(k); } catch (e) { /* 저장소 사용 불가 */ } };
+function cookieKey() {
+  const m = document.cookie.match(new RegExp('(?:^|; )' + keyCookie + '=([^;]*)'));
+  try { return m ? decodeURIComponent(m[1]) : ''; } catch (e) { return ''; }
+}
+function setKeyCookie(v, expire) {
+  document.cookie = `${keyCookie}=${encodeURIComponent(v)}; path=${keyCookiePath}; SameSite=Strict${location.protocol === 'https:' ? '; Secure' : ''}${expire ? '; max-age=0' : ''}`;
+}
+const keyRemembered = () => !!lsGet(keyKey);
+const tempDevice = () => lsGet(tempKey) === '1';
 function accessKey() {
-  try { return localStorage.getItem(keyKey) || ''; } catch (e) { return ''; }
+  return lsGet(keyKey) || cookieKey();
+}
+function saveKey(k, remember) {
+  forgetKey();
+  if (remember) {
+    lsSet(keyKey, k);
+    lsSet(keyAtKey, String(Date.now()));
+    lsDel(tempKey);
+  } else {
+    setKeyCookie(k);
+    lsSet(tempKey, '1');
+  }
+}
+// 기억한 지 30일이 지나면 다시 묻습니다 (예전에 기억한 기기는 지금부터 30일).
+let keyExpired = false;
+function expireKey() {
+  if (!keyRemembered()) return;
+  const at = Number(lsGet(keyAtKey));
+  if (!at) lsSet(keyAtKey, String(Date.now()));
+  else if (Date.now() - at > KEY_DAYS * 86400000) { forgetKey(); keyExpired = true; }
+}
+// 이 기기에 남은 기록(학습지·보관함 사본·설정)을 지웁니다. 바탕색·안내를 본 기록 같은 것만 남깁니다.
+const DEVICE_DATA = ['', '.key', '.keyAt', '.settings', '.marksMigrated', '.backup'];
+let deviceWiped = false;
+function wipeDevice() {
+  deviceWiped = true;
+  forgetKey();
+  for (const k of DEVICE_DATA) lsDel(CONFIG.storageKey + k);
 }
 // 접속 창: 서버에 정해 둔 질문을 보여 주고 답을 받아, 서버에서 맞는지 확인한 뒤에만 기억합니다.
 // 서버가 있는 사이트에서는 접속해야 쓸 수 있으므로 「나중에」가 없습니다 (Esc로도 안 닫힘).
@@ -762,7 +808,7 @@ function requestKey() {
     };
     const onCancel = (e) => e.preventDefault();
     const title = $('#keyTitle'), submit = form.querySelector('.key-submit'), confirmRow = $('#keyConfirmRow'), confirmIn = $('#keyConfirm'), note = $('#keyNote');
-    const qShow = $('#keyQuestion'), qRow = $('#keyQRow'), qIn = $('#keyQ'), label = $('#keyLabel');
+    const qShow = $('#keyQuestion'), qRow = $('#keyQRow'), qIn = $('#keyQ'), label = $('#keyLabel'), remember = $('#keyRemember');
     let setup = false;
     // 처음 설정: 서버에 아직 질문이 없으면 여기서 정합니다 (FTP로 파일만 올린 직후)
     const setMode = (on, question = '') => {
@@ -790,7 +836,7 @@ function requestKey() {
           if (res.status === 409) { loadQuestion(); err.textContent = '이미 설정되어 있습니다. 정해 둔 답으로 접속하십시오.'; return; }
           if (!res.ok) { err.textContent = res.status === 500 ? '서버의 data 폴더에 쓸 수 없습니다. 폴더 권한을 확인해 주십시오.' : '설정하지 못했습니다. 잠시 뒤 다시 시도해 주십시오.'; return; }
         } catch (_) { err.textContent = '서버에 연결할 수 없습니다.'; return; }
-        try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
+        saveKey(k, remember.checked);
         done(k);
         return;
       }
@@ -804,13 +850,15 @@ function requestKey() {
           return;
         }
       } catch (_) { err.textContent = '서버에 연결할 수 없습니다.'; return; }
-      try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
+      saveKey(k, remember.checked);
       done(k);
     };
     const loadQuestion = () => fetch('./api.php?setup=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
       .then((j) => { if (j) setMode(!!j.setup, j.question || ''); }).catch(() => {});
-    err.textContent = '';
+    err.textContent = keyExpired ? `${KEY_DAYS}일이 지나 다시 묻습니다.` : '';
+    keyExpired = false;
     input.value = confirmIn.value = '';
+    remember.checked = !tempDevice();
     setMode(false);
     loadQuestion();
     form.addEventListener('submit', onSubmit);
@@ -826,6 +874,7 @@ let unlocking = null;
 function unlock() {
   if (unlocking) return unlocking;
   unlocking = (async () => {
+    expireKey();
     let k = accessKey();
     if (k) {
       try {
@@ -844,7 +893,9 @@ function unlock() {
   return unlocking;
 }
 function forgetKey() {
-  try { localStorage.removeItem(keyKey); } catch (e) { /* 저장소 사용 불가 */ }
+  lsDel(keyKey);
+  lsDel(keyAtKey);
+  if (cookieKey()) setKeyCookie('', true);
 }
 const canSyncLesson = () => web && session.syncable && !isReviewing();
 function planSync(delay = 3000) {
@@ -2634,6 +2685,31 @@ async function refreshApp() {
   u.searchParams.set('v', Date.now().toString(36));
   location.replace(u.toString());
 }
+/* ---------- 이 기기 접속 해제 ---------- */
+function deviceKeyText() {
+  if (!keyRemembered()) return cookieKey() ? '기억 안 함' : '접속 안 됨';
+  const left = Math.max(1, KEY_DAYS - Math.floor((Date.now() - Number(lsGet(keyAtKey) || Date.now())) / 86400000));
+  return `기억함 · ${left}일 남음`;
+}
+// 못 올린 내용이 있으면 먼저 올려 보고, 그래도 남으면 확인 창에 알립니다. 지운 뒤 새로 열면 접속 창이 뜹니다.
+async function deviceSignOut(btn) {
+  persist();
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '서버에 올리는 중…';
+  try {
+    await Promise.all([dirty && canSyncLesson() ? syncLesson() : null, archivePending.size ? syncArchive() : null, marksPending.size ? syncMarks() : null]);
+  } catch (e) { /* 아래에서 남은 것으로 판단 */ }
+  btn.disabled = false;
+  btn.textContent = label;
+  const left = (dirty && canSyncLesson()) || archivePending.size || marksPending.size || isReviewing();
+  const msg = left
+    ? '서버에 못 올린 내용이 있습니다. 그래도 지우고 해제할까요?'
+    : '접속을 해제하고 이 기기의 기록을 지울까요? 서버 기록은 그대로입니다.';
+  if (!confirm(msg)) return;
+  wipeDevice();
+  location.replace(location.pathname);
+}
 /* ---------- 설정 창 ---------- */
 function renderSettings() {
   const el = $('#settingsBody');
@@ -2663,7 +2739,9 @@ function renderSettings() {
       <input class="f" type="password" id="rekeyNew" autocomplete="new-password" placeholder="새 답">
       <input class="f" type="password" id="rekeyConfirm" autocomplete="new-password" placeholder="답 한 번 더">
       <button type="submit" class="mini">바꾸기</button></form>
-      <p class="set-ver" id="rekeyMsg">바꾸면 다른 기기에서는 새 질문이 뜨고, 새 답으로 다시 접속합니다.</p></section>` : ''}
+      <p class="set-ver" id="rekeyMsg">바꾸면 다른 기기에서는 새 질문이 뜨고, 새 답으로 다시 접속합니다.</p></section>
+    <section><h4>이 기기</h4><p class="set-ver">${deviceKeyText()}</p>
+      <button type="button" class="mini" data-action="device-signout">이 기기에서 접속 해제</button></section>` : ''}
     <section><h4>앱 버전</h4><p class="set-ver">${APP_VERSION} · 최근 수정 ${APP_UPDATED} · 기기마다 이 값이 같으면 같은 버전입니다</p>
       <p class="set-ver">버그 제보: <a href="mailto:yaobuyao@hsk5ji.study">yaobuyao@hsk5ji.study</a></p>
       <button type="button" class="mini" data-action="app-refresh">최신 버전으로 새로 고침</button></section>`;
@@ -2684,7 +2762,7 @@ document.addEventListener('submit', async (e) => {
     if (res.status === 401) { authLost(); msg.textContent = authErrorText(); return; }
     if (!res.ok) { msg.textContent = res.status === 500 ? '서버에 새 질문을 저장할 수 없습니다. secret.php 쓰기 권한을 확인해 주십시오.' : '바꾸지 못했습니다. 잠시 뒤 다시 시도해 주십시오.'; return; }
   } catch (_) { msg.textContent = '서버에 연결할 수 없습니다.'; return; }
-  try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
+  saveKey(k, keyRemembered());
   $('#rekeyQ').value = $('#rekeyNew').value = $('#rekeyConfirm').value = '';
   msg.textContent = '질문과 답을 바꿨습니다. 다른 기기에서는 새 질문에 새 답으로 다시 접속합니다.';
 });
@@ -3218,6 +3296,9 @@ function handleAction(action, arg) {
     case 'app-refresh':
       refreshApp();
       break;
+    case 'device-signout':
+      deviceSignOut($('[data-action="device-signout"]'));
+      break;
     case 'set-reset':
       if (!confirm('테마·디데이·대사를 기본값으로 되돌리시겠습니까?')) return;
       settings = {};
@@ -3505,6 +3586,9 @@ function runStartAction() {
 }
 window.addEventListener('hashchange', runStartAction);
 // 서버가 있는 사이트인데 이 기기에 답이 없으면, 확인이 끝나기 전에도 학습지를 가려 둡니다 (잠깐 보였다 사라지지 않게).
+// 공용 PC(기억 안 함)에서 브라우저를 닫았다 다시 열었으면: 접속이 풀렸으므로 남은 기록부터 지웁니다.
+if (!SHARE && tempDevice() && !cookieKey()) { wipeDevice(); deviceWiped = false; }
+if (!SHARE) expireKey();
 try { if (!SHARE && onHttp && localStorage.getItem(serverKey) === '1' && !accessKey()) document.body.classList.add('locked'); } catch (e) { /* 저장소 사용 불가 */ }
 restore();
 applyTheme();

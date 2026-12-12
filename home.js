@@ -11,6 +11,10 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장소 사용 불가 */ } };
+  // 공용 PC(「이 기기 기억하기」 끔)에서 브라우저를 닫았다 다시 열었으면 남은 기록을 지웁니다 (app.js wipeDevice와 같은 목록).
+  if (get(KEY + '.temp') === '1' && !document.cookie.split('; ').some((c) => c.startsWith(KEY.replace(/\W/g, '_') + '_key='))) {
+    for (const k of ['', '.key', '.keyAt', '.settings', '.marksMigrated', '.backup']) { try { localStorage.removeItem(KEY + k); } catch (e) { /* 저장소 사용 불가 */ } }
+  }
   const json = (k, fb) => { try { const v = JSON.parse(get(k) || 'null'); return v && typeof v === 'object' ? v : fb; } catch (e) { return fb; } };
   const list = (v) => (Array.isArray(v) ? v : []);
   const dot = (d) => String(d || '').replace(/-/g, '.');
