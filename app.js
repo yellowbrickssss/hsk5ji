@@ -1835,7 +1835,7 @@ function editReview() {
 function editWords() {
   const filled = state.words.filter((w) => has(w.hanzi)).length;
   return section(
-    'sec-words', '01', '빈출 단어', `高频词 · ${filled}/${CONFIG.defaults.words}`,
+    'sec-words', '01', '빈출 단어', `高频词 · ${filled}개`,
     `${editWordTable('words')}
     <div class="row-tools">${addBtn('words', '단어 추가')}${pickBar('words')}${bulkBox('words', '한자 | 병음 | 품사 | 뜻 | 예문')}</div>`
   );
@@ -3677,8 +3677,11 @@ async function genAddWords() {
   const ctx = genCtx(it);
   let info = {};
   try {
-    const r = await aiAskFetch({ task: 'words', words, ctx, model: gen.model || 'auto' });
-    for (const x of aiList(r.data.items)) if (has(x.w)) info[String(x.w).trim()] = x;
+    for (let i = 0; i < words.length; i += 30) { // 서버는 한 번에 40개까지: 30개씩 나눠 받음
+      if (words.length > 30) genPaintWords(`넣는 중… ${i}/${words.length}`);
+      const r = await aiAskFetch({ task: 'words', words: words.slice(i, i + 30), ctx, model: gen.model || 'auto' });
+      for (const x of aiList(r.data.items)) if (has(x.w)) info[String(x.w).trim()] = x;
+    }
   } catch (err) {
     if (err.status === 401) { authLost(); genPaintWords(); return; }
     alert(`병음·뜻을 받지 못해 한자만 넣습니다.\n\n${aiErrorText(err)}`);
