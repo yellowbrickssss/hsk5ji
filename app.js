@@ -3005,6 +3005,7 @@ async function loadAiStatus() {
     if (was !== aiOn()) render();
     if ($('#settingsDialog')?.open) renderSettings();
     renderQuote();
+    setTimeout(wavSweep, 8000);
   } catch (err) { if (err.status === 401) authLost(); }
 }
 // 음성 실패 알림에 덧붙이는 서버 기록 (최근 2개)
@@ -3231,9 +3232,37 @@ async function saveMp3(list) { // [{ line, buf }]
     for (let i = 0; i < items.length; i += 40) await aiFetch('tts-save', { items: items.slice(i, i + 40) }, 60000);
   } catch (e) { /* 다음에 다시 바꿈 */ }
 }
+// 서버에 wav로 남은 소리(받는 도중 닫혔거나 오류)를 앱이 열릴 때 조용히 mp3로 바꿔 올림. 한 번 열 때 최대 80개
+let wavSweeping = false;
+async function wavSweep() {
+  if (wavSweeping || !ttsOn()) return;
+  wavSweeping = true;
+  try {
+    const lame = await loadLame(), ctx = waCtx();
+    for (let round = 0; round < 20; round++) {
+      const r = await aiFetch('tts-wavs', {}, 60000);
+      if (!r?.items?.length) break;
+      const items = [];
+      for (const it of r.items) {
+        const bytes = Uint8Array.from(atob(it.d), (c) => c.charCodeAt(0));
+        const buf = quietGaps(await ctx.decodeAudioData(bytes.buffer));
+        items.push({ h: it.h, d: b64(new Uint8Array(await toMp3(lame, buf).arrayBuffer())) });
+      }
+      await aiFetch('tts-save', { items }, 60000);
+      if (r.left <= items.length) break;
+    }
+  } catch (e) { /* 다음에 열 때 다시 */ }
+  wavSweeping = false;
+}
 const lineBufs = new Map(); // 줄 → AudioBuffer (최근 400개)
 // 줄들의 소리 → AudioBuffer. 서버에 없는 줄은 묶음씩 받게 하고(202) 남은 수를 onMore로 알림.
 const ttsWaitText = (n) => typeof n === 'number' ? `받는 중… ${n}개 남음` : 'Gemini가 만드는 중…';
+// 학습지 단어의 병음을 성조 참고로 함께 보냄 (그 줄에 나오는 단어만)
+function ttsPinyin(lines) {
+  const all = lines.join('\n'), seen = new Set();
+  return [...(state.words || []), ...(state.review || [])].filter((w) => has(w?.hanzi) && has(w?.pinyin) && !seen.has(w.hanzi) && seen.add(w.hanzi) && all.includes(String(w.hanzi).trim()))
+    .slice(0, 40).map((w) => [String(w.hanzi).trim(), String(w.pinyin).trim()]);
+}
 async function fetchLines(lines, { cachedOnly = false, onMore } = {}) {
   const want = [...new Set(lines)].filter((l) => !lineBufs.has(l));
   if (want.length) {
@@ -3241,7 +3270,7 @@ async function fetchLines(lines, { cachedOnly = false, onMore } = {}) {
     const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
     for (;;) {
       try {
-        r = await aiFetch('tts', { lines: want, cachedOnly }, 100000);
+        r = await aiFetch('tts', { lines: want, cachedOnly, py: cachedOnly ? undefined : ttsPinyin(want) }, 100000);
       } catch (err) {
         // 호스팅이 끊어도 서버는 계속 만듦 → 20초 뒤 다시 물음
         const hostCut = !err.data && (!err.status || err.status === 'timeout' || [502, 503, 504].includes(err.status));
@@ -3462,11 +3491,12 @@ async function quoteSay() {
 async function quoteTtsAll(btn = document.querySelector('[data-action="quote-tts"]')) {
   const lines = quoteLines();
   if (!lines.length || btn?.disabled) return;
-  const label = btn?.textContent;
+  const label = btn?.textContent, again = btn?.dataset.again === '1';
   if (btn) { btn.disabled = true; btn.textContent = '받는 중…'; }
   try {
+    if (again) { await aiFetch('tts-clear', { lines }, 30000); lines.forEach((l) => lineBufs.delete(l)); }
     await fetchLines(lines, { onMore: (n) => { if (btn) btn.textContent = ttsWaitText(n); } });
-    if (btn) { btn.disabled = false; doneFlash(btn, label); }
+    if (btn) { btn.disabled = false; btn.dataset.again = '1'; doneFlash(btn, '문구 음성 다시 받기'); }
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = label; }
     if (err.status === 401) authLost();
@@ -3996,6 +4026,15 @@ function renderSettings() {
     <section><h4>앱 버전</h4><p class="set-ver">${APP_VERSION} · 최근 수정 ${APP_UPDATED} · 기기마다 이 값이 같으면 같은 버전입니다</p>
       <p class="set-ver">버그 제보: <a href="mailto:yaobuyao@hsk5ji.study">yaobuyao@hsk5ji.study</a></p>
       <button type="button" class="mini" data-action="app-refresh">최신 버전으로 새로 고침</button></section>`;
+  quoteTtsMark();
+}
+// 문구 음성을 다 받아 두었으면 버튼을 「문구 음성 다시 받기」로
+async function quoteTtsMark() {
+  const btn = document.querySelector('[data-action="quote-tts"]');
+  const lines = btn && quoteLines();
+  if (!lines?.length) return;
+  try { await fetchLines(lines, { cachedOnly: true }); } catch (e) { return; }
+  if (!btn.disabled) { btn.textContent = '문구 음성 다시 받기'; btn.dataset.again = '1'; }
 }
 // 접속 질문·답 바꾸기 (서버가 있을 때만): 지금 답으로 확인받고 새 질문과 답을 저장합니다.
 document.addEventListener('submit', async (e) => {
