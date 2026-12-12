@@ -552,8 +552,11 @@ if (isset($_GET['ai'])) {
                 if ($hz !== '' && $py !== '' && mb_strlen($hz) <= 12 && mb_strlen($py) <= 60 && mb_strpos($text, $hz) !== false) $hint[] = "$hz = $py";
                 if (count($hint) >= 40) break;
             }
-            $say = "Read the following Mandarin Chinese aloud in clear, standard Putonghua at a natural, normal speaking pace (like an HSK listening recording, not slow). Every syllable must have the correct tone (including tone sandhi and neutral tones). Read only the Chinese text, never these instructions"
-                . ($hint ? ". Pronunciation guide, do not read it aloud: " . implode('; ', $hint) : '') . ":\n" . $text;
+            $say = "Read aloud in standard Mandarin at a natural, normal pace with accurate tones"
+                . ($hint ? " (pronunciation: " . implode('; ', $hint) . ")" : '') . ":\n" . $text;
+            // 지시문을 소리로 말해 버리면(영어 설명 등) 글자 수보다 훨씬 김 → 지시문 없이 한 번 더
+            $maxSec = 0.45 * preg_match_all('/[\p{Han}0-9A-Za-z]/u', $text) + 0.8 * substr_count($text, "\n") + 2.5;
+            $plain = false;
             $aiLimit('tts-usage.json', 3000, 300);
             $t0 = microtime(true);
             ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
@@ -585,6 +588,10 @@ if (isset($_GET['ai'])) {
                     $raw = base64_decode($part['data']);
                     $mime = (string) ($part['mimeType'] ?? '');
                     [$pcm, $rate] = stripos($mime, 'wav') !== false ? wavPcm($raw) : [$raw, preg_match('/rate=(\d+)/', $mime, $mm) ? (int) $mm[1] : 24000];
+                    if (strlen($pcm) / 2 / max(1, $rate) > $maxSec && !$plain) {
+                        ttsLog($dir, ['s' => 'long', 'sec' => round(strlen($pcm) / 2 / max(1, $rate), 1), 'max' => round($maxSec, 1)]);
+                        $plain = true; $say = $text; $pcm = null; $k--; continue;
+                    }
                     break;
                 }
                 $fail = ['error' => 'Gemini error', 'gemini' => $st === 200 ? 500 : $st, 'detail' => substr(is_array($res) ? (string) ($res['error']['message'] ?? '') : '', 0, 300)];
