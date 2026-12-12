@@ -47,10 +47,7 @@
         <summary class="tb-btn tb-tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M8.5 12h7M8.5 16h5"/></svg><span>학습지</span></summary>
         <div class="tb-menu">
           <button class="tb-item" data-action="new">새 학습지</button>
-          <button class="tb-item" data-action="vocab-new">새 단어 학습지</button>
-          <button class="tb-item ai-only" data-action="ai-lesson-new" hidden>새 AI 문제 학습지</button>
           <button class="tb-item" data-action="pic-open">쓰기 예제 (연습용)</button>
-          <button class="tb-item server-only" data-action="shares">공유한 학습지</button>
         </div>
       </details>
       <button class="tb-btn tb-tab" id="btnShelf" data-action="toggle-shelf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3z"/><path d="M5 9v11h14V9"/><path d="M10 13h4"/></svg><span>보관함</span></button>
@@ -195,6 +192,20 @@
     <button type="button" class="mini ghost" id="genSave" data-action="gen-save" hidden>학습지에 넣기</button>
     <button type="button" class="mini" id="genWords" data-action="gen-words" hidden>단어 넣기</button>
     <button type="button" class="mini key-submit" data-action="gen-close">닫기</button>
+  </div>
+</dialog>
+
+<!-- 새 학습지: 어떤 모양으로 시작할지 고름 -->
+<dialog class="key-dialog set-dialog no-print" id="newDialog" aria-labelledby="newTitle">
+  <h3 id="newTitle">새 학습지</h3>
+  <div class="new-picks">
+    <button type="button" class="new-pick" data-action="new-basic"><b>기본 학습지</b><small>단어 · 듣기 · 독해 · 쓰기</small></button>
+    <button type="button" class="new-pick" data-action="vocab-new"><b>단어 학습지</b><small>단어만 모아 외우기</small></button>
+    <button type="button" class="new-pick" data-action="free-new"><b>프리노트</b><small>일기 · 다른 문제 · 자유 메모</small></button>
+    <button type="button" class="new-pick ai-only" data-action="ai-lesson-new" hidden><b>AI 문제 학습지</b><small>AI가 낸 문제 모음</small></button>
+  </div>
+  <div class="key-tools">
+    <button type="button" class="mini key-submit" data-action="new-close">닫기</button>
   </div>
 </dialog>
 
