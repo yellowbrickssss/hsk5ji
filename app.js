@@ -3525,13 +3525,15 @@ async function saySegment(w, k, again = false) {
   waStop();
   const one = t + '。';
   if (again) {
-    // 그 줄만 다시 받기: 따로 받은 소리를 지우고 새로 받음
-    lineBufs.delete(one);
+    // 다시 받기: 단어·예문 둘 다 지우고 한 줄씩 따로 받음 (한 요청에 묶으면 또 잘라야 하므로)
+    const both = ['hanzi', 'example'].map((x) => segText(w, x)).filter(has).map((x) => x + '。');
+    both.forEach((l) => lineBufs.delete(l));
     const t0 = Date.now();
     let buf;
     try {
-      await aiFetch('tts-clear', { lines: [one] }, 30000).catch(() => {});
-      [buf] = await fetchLines([one]);
+      await aiFetch('tts-clear', { lines: both }, 30000).catch(() => {});
+      for (const l of both) await fetchLines([l]);
+      buf = lineBufs.get(one);
     } catch (err) {
       if (err.status === 401) { authLost(); return true; }
       if (!err.asked) aiAlert(err, aiErrorText(err) + await ttsLogText());
@@ -3558,18 +3560,27 @@ async function saySegment(w, k, again = false) {
 // 단어·예문 ▶ 꾹 누르기(0.6초) 또는 Shift+클릭: 그 줄만 다시 받기
 const SEG_SAY = /^(words|review)\.(\d+)\.(hanzi|example)$/;
 let segHold = null, segHeld = false;
+const segBusy = new Set(); // 다시 받는 중인 단어 ('words.3') → 그동안 ▶ 누름 무시
+const segKey = (arg) => arg.replace(/\.(hanzi|example)$/, '');
+function segBtns(key, on) {
+  document.querySelectorAll(`[data-action="say"][data-arg^="${key}."]`).forEach((b) => {
+    if (on) { b.dataset.label = b.textContent; b.textContent = '받는 중'; } else if (b.dataset.label) { b.textContent = b.dataset.label; delete b.dataset.label; }
+    b.classList.toggle('busy', on);
+  });
+}
 function sayAgain(arg) {
   const m = arg.match(SEG_SAY);
   if (!m || !ttsOn()) return false;
-  const btn = document.querySelector(`[data-action="say"][data-arg="${arg}"]`);
-  btn?.classList.add('busy');
-  saySegment(state[m[1]][Number(m[2])], m[3], true).finally(() => btn?.classList.remove('busy'));
+  const key = segKey(arg);
+  if (segBusy.has(key)) return true;
+  segBusy.add(key); segBtns(key, true);
+  saySegment(state[m[1]][Number(m[2])], m[3], true).finally(() => { segBusy.delete(key); segBtns(key, false); });
   return true;
 }
 document.addEventListener('pointerdown', (e) => {
   const b = e.target.closest?.('[data-action="say"]');
   segHeld = false;
-  if (!b || !SEG_SAY.test(b.dataset.arg || '') || !ttsOn()) return;
+  if (!b || !SEG_SAY.test(b.dataset.arg || '') || !ttsOn() || segBusy.has(segKey(b.dataset.arg))) return;
   clearTimeout(segHold);
   segHold = setTimeout(() => { segHeld = true; if (navigator.vibrate) navigator.vibrate(15); sayAgain(b.dataset.arg); }, 600);
 });
@@ -4371,6 +4382,7 @@ function handleAction(action, arg) {
     case 'say': {
       // 단어 ▶ (이번 단어 · 지난 회차 단어 · 모아 복습): 소리는 글자 내용으로 저장되므로 어느 학습지에서 받았든 같은 단어·예문이면 그대로 씀
       const m = ttsOn() && arg.match(/^(words|review)\.(\d+)\.(hanzi|example)$/);
+      if (m && segBusy.has(segKey(arg))) break;
       if (m) { saySegment(state[m[1]][Number(m[2])], m[3]).then((ok) => { if (!ok) speak(getPath(state, arg)); }); break; }
       // Gemini 음성: 독해 지문, 그리고 mp3를 올리지 않은 듣기 문항의 들린 내용
       const lq = ttsOn() && /^listening\.\d+\.script$/.test(arg) && getPath(state, arg.replace(/\.script$/, ''));

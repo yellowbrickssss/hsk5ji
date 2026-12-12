@@ -387,7 +387,8 @@ textarea.f:focus { border: 1px solid var(--ink); background-color: var(--banana-
   border: 1px solid var(--ink); background: var(--banana); color: var(--ink);
   font-size: 10px; line-height: 1; padding: 4px 6px; border-radius: var(--r);
 }
-.say.busy { opacity: .45; }
+.say.busy { opacity: .6; pointer-events: none; animation: sayBusy 1s ease-in-out infinite alternate; }
+@keyframes sayBusy { to { opacity: .25; } }
 @media (hover: hover) { .say:hover { background: var(--ink); color: var(--banana); } }
 
 .row-tools { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin-top: 14px; }
