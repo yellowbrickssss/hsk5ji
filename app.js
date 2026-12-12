@@ -1314,13 +1314,20 @@ function needBackupBar() {
 // 기기 언어와 상관없이 중국어 음성을 직접 고릅니다: 기기 안에 받아 둔 음성(localService)을 먼저.
 // 소리를 낼 수 없으면 알림창으로 한 번 알려 주고, 원인을 찾을 수 있게 음성 목록 요약을 덧붙입니다.
 // 음성 언어 이름은 기기마다 zh-CN · zh_CN · cmn-Hans-CN 처럼 달라서, 언어 이름이나 음성 이름으로 찾습니다.
+// 아이폰·아이패드: 첫 소리는 누른 순간에 바로 내야 해서(기다렸다 내면 사파리가 막음) 음성 목록을 기다리지 않고 곧장 읽습니다.
+// 애플 기기에는 장난감 같은 음성(Eddy·Flo·Grandma 등, 이름에 eloquence)이 중국어로도 들어 있어 기본 음성(Tingting 등)을 먼저 고릅니다.
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isZhVoice = (x) => /^(zh|cmn)([-_]|$)/i.test(x.lang) || /chinese|mandarin|中文|普通话|國語|国语|중국어/i.test(x.name);
+const toyVoice = (x) => /eloquence|novelty/i.test(x.voiceURI || '') || /^(Eddy|Flo|Grandma|Grandpa|Reed|Rocko|Sandy|Shelley)\b/.test(x.name);
 const zhVoice = () => {
-  const vs = speechSynthesis.getVoices().filter(isZhVoice);
+  const all = speechSynthesis.getVoices().filter(isZhVoice);
+  const vs = all.some((x) => !toyVoice(x)) ? all.filter((x) => !toyVoice(x)) : all;
   const mainland = (x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang);
   return vs.find((x) => mainland(x) && x.localService) || vs.find(mainland) || vs.find((x) => x.localService) || vs[0];
 };
-const noVoiceText = '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n기기 설정 → 글자 읽어주기(TTS)에서 기본 엔진을 Google로 바꾸고, 중국어 음성 데이터를 받아 주십시오. 받은 뒤에는 브라우저를 완전히 닫았다가(최근 앱에서 밀어서 종료) 다시 열어 주십시오.';
+const noVoiceText = IOS
+  ? '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n무음 모드를 끄고 볼륨을 올려 보십시오. 그래도 안 되면 설정 → 손쉬운 사용 → 읽기 및 말하기 → 음성 → 중국어에서 음성을 받아 주십시오. 받은 뒤에는 사파리(또는 홈 화면 앱)를 완전히 닫았다가(위로 밀어서 종료) 다시 열어 주십시오.'
+  : '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n기기 설정 → 글자 읽어주기(TTS)에서 기본 엔진을 Google로 바꾸고, 중국어 음성 데이터를 받아 주십시오. 받은 뒤에는 브라우저를 완전히 닫았다가(최근 앱에서 밀어서 종료) 다시 열어 주십시오.';
 let ttsWarned = false;
 function ttsWarn(msg, why = '') {
   if (ttsWarned) return;
@@ -1354,12 +1361,11 @@ const waitVoices = (ms) => new Promise((resolve) => {
 async function speak(raw, retry = false) {
   const text = zhOnly(raw);
   if (!has(text)) return;
-  if (!('speechSynthesis' in window)) { ttsWarn('이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n크롬에서 열어 주십시오.'); return; }
+  if (!('speechSynthesis' in window)) { ttsWarn(`이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n${IOS ? '사파리' : '크롬'}에서 열어 주십시오.`); return; }
   const gen = retry ? speakGen : ++speakGen;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (busy) speechSynthesis.cancel();
-  await voicesReady();
-  if (gen !== speakGen) return;
+  if (!IOS || retry) { await voicesReady(); if (gen !== speakGen) return; }
   const v = zhVoice();
   const again = async (why) => {
     if (gen !== speakGen) return;
@@ -1374,7 +1380,8 @@ async function speak(raw, retry = false) {
   let started = false;
   u.onstart = u.onend = () => { started = true; };
   u.onerror = (e) => { if (!started && e.error !== 'interrupted' && e.error !== 'canceled') again(`오류 ${e.error}`); };
-  setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
+  const go = () => { speechSynthesis.resume(); speechSynthesis.speak(u); };
+  if (IOS && !retry) go(); else setTimeout(go, busy ? 80 : 0);
   // 오류도 없이 조용히 넘어가는 기기가 있어, 10초가 지나도 읽기 시작하지 않으면 한 번 더 해 보고 알립니다.
   setTimeout(() => { if (!started && !speechSynthesis.speaking) again('응답 없음'); }, 10000);
 }
@@ -3064,8 +3071,11 @@ document.addEventListener('focusout', (e) => {
   if (undoField && e.target === undoField) { undoField = null; checkpoint(); }
 });
 // 중국어 칸: 입력기에서 단어를 확정할 때마다 한 단계 (한국어는 글자마다 확정되므로 제외)
+// (사파리는 확정한 글자의 input이 compositionend 뒤에 올 때가 있어, 한 박자 뒤에 한 단계로 담습니다)
 document.addEventListener('compositionend', (e) => {
-  if (undoField && e.target === undoField && e.target.lang === 'zh-CN') { undoField = null; checkpoint(); undoField = e.target; }
+  const t = e.target;
+  if (t.lang !== 'zh-CN') return;
+  setTimeout(() => { if (undoField === t) { undoField = null; checkpoint(); undoField = t; } }, 0);
 });
 // Ctrl+Z / ⌘Z 되돌리기 · Ctrl+Shift+Z / Ctrl+Y / ⌘⇧Z 다시 실행: 학습지 안 글자 칸에서도 단어 단위. 설정 창·검색 칸·단어 넣기 칸은 브라우저 기본 동작
 document.addEventListener('keydown', (e) => {

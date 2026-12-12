@@ -39,6 +39,7 @@ const NOTICE_HTML = `
           <li>학습지를 링크로 공유할 수 있습니다. 받은 사람은 보기만 할 수 있고, 학습지를 고치면 링크에도 바로 반영됩니다.</li>
         </ul>
       </div>
+      <p>아이폰/애플 사용 환경을 위해 모의 테스트를 최대한 진행해 보았습니다만, 사용 중 치명적인 오류나 테스트가 제대로 되지 않은 듯한 버그는 꼭 이메일로 알려주십사 부탁을 드립니다.</p>
       <p class="notice-mail">버그 제보만 받습니다. (건의는 받지 않습니다.)<br><a href="mailto:yaobuyao@hsk5ji.study">yaobuyao@hsk5ji.study</a></p>
     </div>
     <p class="notice-ver" id="noticeVer"></p>
