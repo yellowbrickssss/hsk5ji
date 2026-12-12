@@ -211,7 +211,7 @@ function lessonHasContent(lesson) {
   const x = normalize(lesson);
   return (
     x.words.some((w) => has(w.hanzi)) ||
-    x.listening.some((q) => has(q.question) || has(q.script)) ||
+    x.listening.some((q) => has(q.question) || has(q.script) || !!q.audio?.id) ||
     x.sentences.some((s) => has(s.zh)) ||
     x.writing.some((w) => has(w.prompt)) ||
     passagesOf(x).some((P) => has(P.passage) || P.questions.some((q) => has(q.q))) ||
@@ -1285,6 +1285,195 @@ async function openServerBackups() {
       : '<p class="bk-note">아직 자동 백업이 없습니다. 내일부터 하루 한 번 쌓입니다.</p>');
   $('#backupsDialog').showModal();
 }
+/* ---------- 듣기 파일 (PHP 서버가 있을 때만) ---------- */
+// 문항마다 파일 하나. 파일은 서버 data/audio/<id>, 문항에는 q.audio = { id, name, size, at }만 둡니다.
+// 접속 답이 있어야 받을 수 있어서 <audio src>로 바로 열지 않고, 받아서 이 기기 메모리에서 재생합니다.
+// 재생기는 화면 밖 Audio 하나라서, 학습지를 다시 그려도 재생이 끊기지 않습니다.
+const audioOn = () => web && !SHARE;
+const AU_SPEEDS = [0.75, 0.9, 1, 1.25];
+const au = new Audio();
+au.preload = 'auto';
+const player = { id: '', loading: '', speed: 1, up: null };
+const auCache = new Map(); // id → blob URL (최근 8개)
+const fmtTime = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
+const fmtSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`);
+const newAudioId = () => 'a_' + Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+function resetPlayer() {
+  au.pause();
+  au.removeAttribute('src');
+  au.load();
+  player.id = '';
+}
+// 듣기 칸 맨 위: 여러 개 한 번에 올리기 + 올리는 중 표시 (편집 화면)
+function audioMulti() {
+  if (!audioOn()) return '';
+  const u = player.up;
+  return `<div class="au-multi no-print">${u
+    ? `<span class="au-msg">올리는 중${u.of > 1 ? ` ${u.n}/${u.of}` : ''} · <b class="au-pct">${u.pct}%</b></span>`
+    : '<button class="mini ghost" data-action="audio-multi">mp3 여러 개 올리기</button><small>파일 이름 순서대로 빈 문항에 하나씩</small>'}</div>`;
+}
+function audioBar(q, path, edit) {
+  if (!audioOn()) return '';
+  const a = q.audio;
+  if (!a?.id) return edit && !player.up ? `<button class="mini ghost au-add no-print" data-action="audio-pick" data-arg="${path}">+ mp3</button>` : '';
+  return `<div class="au-bar no-print" data-au="${esc(a.id)}">
+    <div class="au-ctl">
+      <button class="au-play" data-action="audio-play" data-arg="${path}" aria-label="재생">▶</button>
+      <button class="mini ghost" data-action="audio-back" title="5초 뒤로">↺ 5초</button>
+      <input type="range" class="au-seek" min="0" max="1000" value="0" step="1" aria-label="재생 위치">
+      <span class="au-time">0:00</span>
+      <select class="au-speed" aria-label="재생 속도">${AU_SPEEDS.map((v) => `<option value="${v}"${v === player.speed ? ' selected' : ''}>${v}×</option>`).join('')}</select>
+    </div>
+    ${edit ? `<div class="au-file"><small>${esc(a.name || '듣기 파일')}${a.size ? ` · ${fmtSize(a.size)}` : ''}</small>${player.up ? '' : `<button class="mini ghost" data-action="audio-pick" data-arg="${path}">바꾸기</button><button class="mini ghost" data-action="audio-remove" data-arg="${path}">지우기</button>`}</div>` : ''}
+  </div>`;
+}
+// 다시 그리지 않고 재생 상태만 칠함
+function paintPlayer() {
+  const pct = document.querySelector('#sec-listen .au-pct');
+  if (pct && player.up) pct.textContent = `${player.up.pct}%`;
+  document.querySelectorAll('#sec-listen .au-bar[data-au]').forEach((bar) => {
+    const id = bar.dataset.au, mine = id === player.id;
+    const btn = bar.querySelector('.au-play');
+    btn.textContent = player.loading === id ? '…' : mine && !au.paused ? '❚❚' : '▶';
+    btn.setAttribute('aria-label', mine && !au.paused ? '멈춤' : '재생');
+    const d = mine ? au.duration : NaN, t = mine ? au.currentTime : 0;
+    const seek = bar.querySelector('.au-seek');
+    if (document.activeElement !== seek) seek.value = Number.isFinite(d) && d > 0 ? Math.round((t / d) * 1000) : 0;
+    bar.querySelector('.au-time').textContent = Number.isFinite(d) ? `${fmtTime(t)} / ${fmtTime(d)}` : fmtTime(t);
+  });
+}
+['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata', 'durationchange'].forEach((ev) => au.addEventListener(ev, paintPlayer));
+// 다른 학습지로 바꾸거나 그 문항의 파일이 바뀌면 재생을 멈춤
+function syncPlayer() {
+  if (player.id && (!audioOn() || !state.listening.some((q) => q.audio?.id === player.id))) resetPlayer();
+  paintPlayer();
+}
+async function audioPlay(path) {
+  const q = getPath(state, path), id = q?.audio?.id;
+  if (!id || player.loading) return;
+  if (player.id === id) {
+    if (au.paused) au.play().catch(() => {}); else au.pause();
+    return;
+  }
+  let url = auCache.get(id);
+  if (!url) {
+    if (!(await ensureAccess(true))) return;
+    player.loading = id;
+    paintPlayer();
+    try {
+      const res = await fetch(`./api.php?audio=${id}`, { cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } });
+      if (!res.ok || res.headers.get('X-Lesson-API') !== '1') throw Object.assign(new Error(), { status: res.status });
+      url = URL.createObjectURL(await res.blob());
+      auCache.set(id, url);
+      if (auCache.size > 8) { const [old, u] = auCache.entries().next().value; if (old !== player.id) { URL.revokeObjectURL(u); auCache.delete(old); } }
+    } catch (err) {
+      if (err.status === 401) authLost();
+      alert(err.status === 401 ? authErrorText()
+        : err.status === 404 ? '서버에 이 문항의 듣기 파일이 없습니다. 다시 올려 주십시오.'
+        : '듣기 파일을 받아오지 못했습니다. 잠시 뒤 다시 시도해 주십시오.');
+      return;
+    } finally {
+      player.loading = '';
+      paintPlayer();
+    }
+  }
+  resetPlayer();
+  player.id = id;
+  au.src = url;
+  au.defaultPlaybackRate = au.playbackRate = player.speed;
+  au.play().catch(() => {}); // 아이폰 등에서 막히면 ▶를 한 번 더 누르면 됨
+}
+const auInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'audio/*,.mp3,.m4a,.wav,.ogg', hidden: true });
+document.body.append(auInput);
+let auTarget = null; // 한 문항에 올릴 때 그 문항 경로, 여러 개면 null
+auInput.addEventListener('change', () => {
+  const files = [...(auInput.files || [])];
+  auInput.value = '';
+  if (!files.length) return;
+  if (auTarget) { audioUpload([getPath(state, auTarget)].filter(Boolean), files.slice(0, 1)); return; }
+  // 여러 개: 파일 이름 순서(숫자는 숫자대로)로, 파일이 없는 문항에 차례로. 모자라면 문항을 늘림
+  files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+  const free = state.listening.filter((q) => !q.audio?.id);
+  while (free.length < files.length) { const q = blank.listening(); state.listening.push(q); free.push(q); }
+  audioUpload(free.slice(0, files.length), files);
+});
+function pickAudio(path) {
+  auTarget = path;
+  auInput.multiple = !path;
+  auInput.click();
+}
+// 파일 하나 올리기 → 성공하면 { id, name, size, at }
+function sendAudio(file, onPct) {
+  const id = newAudioId();
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `./api.php?audio=${id}`);
+    xhr.setRequestHeader('X-Lesson-Key', encodeURIComponent(accessKey()));
+    xhr.setRequestHeader('X-Audio-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('Content-Type', /^audio\//.test(file.type) ? file.type : 'audio/mpeg');
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onPct(Math.min(99, Math.floor((e.loaded / e.total) * 100))); };
+    xhr.onerror = () => resolve({ error: '올리지 못했습니다. 연결을 확인하고 다시 시도해 주십시오.' });
+    xhr.onload = () => {
+      let data = null;
+      try { data = JSON.parse(xhr.responseText); } catch (e) { /* 호스팅의 오류 페이지 */ }
+      const api = xhr.getResponseHeader('X-Lesson-API') === '1';
+      if (xhr.status === 200 && api && data?.at) return resolve({ id, name: data.name || file.name, size: data.size, at: data.at });
+      if (xhr.status === 401) return resolve({ error: authErrorText(), auth: true });
+      const limit = api && /limit (\S+)/.exec(data?.error || '')?.[1];
+      resolve({ error: xhr.status === 413
+        ? `「${file.name}」(${fmtSize(file.size)})이 이 서버가 받을 수 있는 크기를 넘었습니다${limit ? ` (서버 한도 ${limit})` : ''}.`
+        : `「${file.name}」을 올리지 못했습니다 (서버 응답 ${xhr.status}).` });
+    };
+    xhr.send(file);
+  });
+}
+const dropAudio = (id) => { if (id) fetch(`./api.php?audio=${id}&remove=1`, { method: 'POST', cache: 'no-store', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } }).catch(() => {}); };
+async function audioUpload(targets, files) {
+  if (player.up || !targets.length || !(await ensureAccess(true))) return;
+  const ref = state;
+  player.up = { n: 1, of: files.length, pct: 0 };
+  render();
+  let err = null, ok = 0;
+  for (let i = 0; i < files.length && !err; i++) {
+    player.up = { n: i + 1, of: files.length, pct: 0 };
+    paintPlayer();
+    const at = $('#sec-listen .au-msg');
+    if (at) at.innerHTML = `올리는 중${files.length > 1 ? ` ${i + 1}/${files.length}` : ''} · <b class="au-pct">0%</b>`;
+    const r = await sendAudio(files[i], (p) => { player.up.pct = p; paintPlayer(); });
+    if (r.error) { err = r; break; }
+    const q = targets[i];
+    if (state !== ref || !state.listening.includes(q)) { dropAudio(r.id); break; } // 올리는 사이 다른 학습지를 엶
+    dropAudio(q.audio?.id); // 바꾸기: 예전 파일은 서버에서 지움
+    q.audio = { id: r.id, name: r.name, size: r.size, at: r.at };
+    ok++;
+    persist();
+  }
+  player.up = null;
+  render();
+  if (err) {
+    alert(err.error + (ok ? `\n(앞의 ${ok}개는 올렸습니다)` : ''));
+    if (err.auth) authLost();
+  }
+}
+function audioRemove(path) {
+  const q = getPath(state, path);
+  if (!q?.audio?.id || !confirm('이 문항의 듣기 파일을 지우시겠습니까?')) return;
+  if (player.id === q.audio.id) resetPlayer();
+  dropAudio(q.audio.id);
+  delete q.audio;
+  persist();
+  render();
+}
+document.addEventListener('input', (e) => {
+  const bar = e.target.classList?.contains('au-seek') && e.target.closest('.au-bar');
+  if (bar && bar.dataset.au === player.id && Number.isFinite(au.duration)) au.currentTime = (e.target.value / 1000) * au.duration;
+});
+document.addEventListener('change', (e) => {
+  if (!e.target.classList?.contains('au-speed')) return;
+  player.speed = Number(e.target.value) || 1;
+  au.defaultPlaybackRate = au.playbackRate = player.speed;
+  document.querySelectorAll('.au-speed').forEach((s) => { s.value = String(player.speed); });
+});
 /* ---------- 공유 링크 (PHP 서버가 있을 때만) ---------- */
 // 학습지마다 링크 하나 (사이트주소/s/코드). 받는 사람은 접속 문구 없이 최신 내용을 읽기만 합니다 (share.php).
 let prettyShare = null; // /s/코드 주소가 되는 호스팅인지 (.htaccess)
@@ -1628,6 +1817,7 @@ function editListening() {
       <span class="c-no">L${i + 1}</span>
       <div class="egrid">
         <div class="q-line">${sel(`${p}.type`, q.type, LISTENING_TYPES)}${inp(`${p}.cue`, q.cue, '', '상황·키워드')}${wrongToggle(p, q)}</div>
+        ${audioOn() ? `<div class="full au-slot">${audioBar(q, p, true)}</div>` : ''}
         <div class="full">${area(`${p}.script`, q.script, '', '들린 내용 / 받아쓴 스크립트', 3, true)}</div>
         <div class="full">${inp(`${p}.question`, q.question, '', '질문')}</div>
         ${q.options.map((o, k) => `<div class="opt-in"><span class="L">${'ABCD'[k]}</span>${inp(`${p}.options.${k}`, o, '', '선택지', true)}</div>`).join('')}
@@ -1638,7 +1828,7 @@ function editListening() {
       ${delBtn(p)}
     </div>`;
   }).join('');
-  return section('sec-listen', '02', '듣기 유형 훈련', '听力 · 세부정보 / 요지 / 의도 / 추론', `${rows}<div class="row-tools">${addBtn('listening', '문항 추가')}</div>`);
+  return section('sec-listen', '02', '듣기 유형 훈련', '听力 · 세부정보 / 요지 / 의도 / 추론', `${audioMulti()}${rows}<div class="row-tools">${addBtn('listening', '문항 추가')}</div>`);
 }
 function editSentences() {
   const rows = state.sentences
@@ -1773,7 +1963,7 @@ function studyWords() {
   );
 }
 function studyListening(show = () => true) {
-  const list = state.listening.map((q, i) => ({ q, i })).filter((x) => (has(x.q.question) || has(x.q.script)) && show(x.q));
+  const list = state.listening.map((q, i) => ({ q, i })).filter((x) => (has(x.q.question) || has(x.q.script) || (audioOn() && x.q.audio?.id)) && show(x.q));
   if (!list.length) return section('sec-listen', '02', '듣기 유형 훈련', '听力', empty('문항 없음'));
   const items = list.map(({ q, i }, n) => {
     const p = `listening.${i}`;
@@ -1784,7 +1974,7 @@ function studyListening(show = () => true) {
       choices: q.options.map((o, k) => ['ABCD'[k], o]).filter(([, o]) => has(o)),
       meta: `${has(q.cue) ? `<p class="q-exp exam-hide"><span class="lbl">상황</span>${esc(q.cue)}</p>` : ''}
         <p class="q-exp exam-hide"><span class="lbl">유형</span>${esc(labelOf(LISTENING_TYPES, q.type))}${has(q.focus) ? ` · ${esc(q.focus)}` : ''}</p>`,
-      beforeOpts: has(q.script) ? `<div class="r-tools no-print">${sayBtn(`${p}.script`, '▶ 듣기')}</div>` : '',
+      beforeOpts: audioBar(q, p, false) + (has(q.script) ? `<div class="r-tools no-print">${sayBtn(`${p}.script`, '▶ 듣기')}</div>` : ''),
       tools: wrongToggle(p, q),
       after: has(q.script) ? `<p class="q-exp zh">${nl2br(q.script)}</p>` : '',
     });
@@ -2880,6 +3070,7 @@ function render() {
   $('#app').innerHTML = renderBackupBar() + renderDayBar() + (isReviewing() ? '' : renderSessionBar()) + renderReviewBar() + html; // 복습 중엔 복습 막대 하나만
   renderShelf();
   updateFooter();
+  syncPlayer();
   if (undoRef !== state) checkpoint(); // 다른 학습지를 열면 되돌리기 기억을 비움
 }
 
@@ -3026,6 +3217,11 @@ function handleAction(action, arg) {
       persist();
       render();
       break;
+    case 'audio-pick': pickAudio(arg); break;
+    case 'audio-multi': pickAudio(null); break;
+    case 'audio-play': audioPlay(arg); break;
+    case 'audio-back': if (player.id) au.currentTime = Math.max(0, au.currentTime - 5); break;
+    case 'audio-remove': audioRemove(arg); break;
     case 'clear-review':
       if (!confirm('지난 회차 단어를 모두 지우시겠습니까?')) return;
       state.review = [];
@@ -3637,6 +3833,7 @@ else probeServer().then((ok) => {
     backend = 'php';
     web = true;
     document.body.classList.add('has-server');
+    render(); // 서버에서만 보이는 것(듣기 파일)
     return unlock().then(startServerSync);
   }
   document.body.classList.remove('locked');

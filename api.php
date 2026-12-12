@@ -273,6 +273,71 @@ if (isset($_GET['backup']) && $method === 'GET') {
     exit;
 }
 
+// 듣기 파일(mp3 등): 문항마다 하나. 앱이 붙인 id(a_…)로 data/audio/<id>.audio + <id>.json(이름·크기·형식)
+// GET ?audio=<id> 파일 받기 · POST ?audio=<id> 파일 본문 그대로 올리기 · POST ?audio=<id>&remove=1 지우기
+// 크기는 따로 막지 않습니다. 호스팅의 PHP 한도(post_max_size)를 넘으면 그 한도를 알려 줍니다.
+// 서버 백업(JSON)에는 들어가지 않습니다.
+if (isset($_GET['audio'])) {
+    $aid = (string) $_GET['audio'];
+    if (!preg_match('/^a_[a-z0-9]{6,40}$/D', $aid)) failRequest(400, 'Invalid audio id');
+    $audioDir = $dir . '/audio';
+    $audioFile = "$audioDir/$aid.audio";
+    $audioMeta = "$audioDir/$aid.json";
+    if ($method === 'GET') {
+        clearstatcache(true, $audioFile);
+        if (!is_file($audioFile)) failRequest(404, 'No audio');
+        $m = readJsonFile($audioMeta, true);
+        $mime = is_array($m) && is_string($m['type'] ?? null) && preg_match('#^audio/[\w.+-]{1,60}$#D', $m['type']) ? $m['type'] : 'audio/mpeg';
+        header('Content-Type: ' . $mime);
+        header('Content-Length: ' . filesize($audioFile));
+        readfile($audioFile);
+        exit;
+    }
+    if (isset($_GET['remove'])) {
+        @unlink($audioFile);
+        @unlink($audioMeta);
+        echo json_encode(['ok' => true]);
+        exit;
+    }
+    $want = (int) ($_SERVER['CONTENT_LENGTH'] ?? 0);
+    $toBytes = function ($v) {
+        $v = trim((string) $v);
+        $n = (float) $v;
+        $u = strtolower(substr($v, -1));
+        return (int) ($u === 'g' ? $n * 1073741824 : ($u === 'm' ? $n * 1048576 : ($u === 'k' ? $n * 1024 : $n)));
+    };
+    $max = $toBytes(ini_get('post_max_size'));
+    if ($max > 0 && $want > $max) failRequest(413, 'Over server limit ' . ini_get('post_max_size'));
+    if (!is_dir($audioDir) && !@mkdir($audioDir, 0750)) failRequest(500, 'Cannot create audio directory');
+    $tmp = @tempnam($audioDir, '.up-');
+    $in = @fopen('php://input', 'rb');
+    $out = $tmp === false ? false : @fopen($tmp, 'wb');
+    if (!$in || !$out) {
+        if ($tmp !== false) @unlink($tmp);
+        failRequest(500, 'Cannot save audio');
+    }
+    $got = stream_copy_to_stream($in, $out); // 한 번에 메모리에 올리지 않고 그대로 옮김
+    fclose($in);
+    fclose($out);
+    if ($got === false || $got === 0 || ($want > 0 && $got !== $want)) {
+        @unlink($tmp);
+        failRequest($got === 0 && $want > 0 ? 413 : 400, $got === 0 && $want > 0 ? 'Over server limit ' . ini_get('post_max_size') : 'Upload incomplete');
+    }
+    $name = rawurldecode((string) ($_SERVER['HTTP_X_AUDIO_NAME'] ?? ''));
+    if (!preg_match('//u', $name)) $name = '';
+    $name = function_exists('mb_substr') ? mb_substr($name, 0, 120, 'UTF-8') : substr($name, 0, 120);
+    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    $meta = ['name' => $name, 'size' => $got, 'type' => preg_match('#^audio/[\w.+-]{1,60}$#D', $type) ? $type : 'audio/mpeg',
+        'at' => gmdate('Y-m-d\TH:i:s\Z')];
+    if (!@rename($tmp, $audioFile)) {
+        @unlink($tmp);
+        failRequest(500, 'Cannot save audio');
+    }
+    @file_put_contents($audioMeta, json_encode($meta, JSON_UNESCAPED_UNICODE));
+    echo json_encode($meta, JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($method === 'GET') {
     $note = readNote($file);
     if ($note === null) {

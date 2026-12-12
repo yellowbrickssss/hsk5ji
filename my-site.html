@@ -124,6 +124,8 @@ function makeZip(files) {
   return new Blob([...parts, ...central, end], { type: 'application/zip' });
 }
 
+// 파일로 연 앱(zip을 푼 폴더)에서는 이미 앱 전체가 있으므로 받기 버튼을 숨김 (file://에서는 받기도 안 됨)
+if (location.protocol === 'file:') document.getElementById('zipBtn').hidden = true;
 document.getElementById('zipBtn').addEventListener('click', async () => {
   const msg = document.getElementById('zipMsg');
   msg.textContent = '파일 모으는 중…';
