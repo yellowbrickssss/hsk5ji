@@ -618,7 +618,6 @@ function saveReviewResult(silent = false) {
     if (!lessonHasContent(state)) return false; // 빈 단어 학습지는 보관하지 않음
     const entry = upsertArchive(state, reviewSession.id);
     reviewSession.title = entry.title;
-    reviewSession.loadedAt = entry.savedAt;
     if (!silent) setStatus('단어 학습지를 보관함에 저장했습니다');
   } else {
     upsertArchive(state, reviewSession.id, reviewSession.title);
@@ -927,6 +926,7 @@ async function syncArchive(interactive = false) {
   try {
     if (!(await ensureAccess(interactive))) { status('동기화하려면 접속 문구(비밀번호)가 필요합니다.'); return; }
     status('보관함 동기화 중');
+    await refreshOpenVocab(); // 올리기 전에: 열어 둔 단어 학습지가 다른 기기에서 바뀌었는지
     do {
       const sent = new Map(), add = [], remove = [];
       let bytes = 0;
@@ -952,9 +952,13 @@ async function syncArchive(interactive = false) {
         if (done) archivePending.delete(id);
       }
       mergeLibrary(data);
+      if (isVocab()) {
+        // 이 기기에서 고친 단어 학습지가 서버에 올라갔으면, 그 버전을 「마지막으로 본 버전」으로
+        const m = data.library.find((x) => x.id === reviewSession.id);
+        if (m && m.savedAt === library.find((x) => x.id === reviewSession.id)?.savedAt) reviewSession.loadedAt = m.savedAt;
+      }
       persist(); renderShelf();
     } while (archivePending.size);
-    await refreshOpenVocab();
     status(`보관함 ${where()} 동기화됨`);
   } catch (err) {
     if (err.status === 401) authLost();
@@ -962,34 +966,39 @@ async function syncArchive(interactive = false) {
   } finally { archiveBusy = false; }
 }
 
-// 단어 학습지를 열어 둔 채 다른 기기에서 고치면 이 기기 화면은 예전 내용 그대로 남습니다
-// (그대로 고치면 서버의 새 내용을 덮어씀). 보관함 목록에서 그 기록이 더 새것이면 받아 와서 바꿔 끼웁니다.
-// 이 기기에서 고친 것이 있으면 그쪽은 「이 기기 버전」으로 보관함에 따로 남겨 둡니다.
+// 단어 학습지를 열어 둔 채 다른 기기에서 고치면 이 기기 화면은 예전 내용 그대로 남고, 그대로 올리면 서버의 새 내용을 덮어씁니다.
+// 그래서 보관함에 올리기 전에 먼저 서버 쪽을 봅니다. 이 기기가 마지막으로 본 버전(reviewSession.loadedAt) 뒤에
+// 다른 기기가 고쳤으면 서버 내용으로 바꿔 끼우고, 이 기기에서 고친 것이 있으면 「이 기기 버전」으로 보관함에 따로 남깁니다.
 async function refreshOpenVocab() {
-  if (!isVocab() || archivePending.has(reviewSession.id)) return;
+  if (!isVocab()) return;
   const id = reviewSession.id;
-  let meta = library.find((x) => x.id === id);
-  if (!meta || meta.savedAt === reviewSession.loadedAt) return;
-  if (!meta.lesson) {
-    mergeLibrary(await api({ add: [], remove: [], get: [id] }, 'archive'));
-    meta = library.find((x) => x.id === id);
-    if (!meta?.lesson || !isVocab() || reviewSession.id !== id || archivePending.has(id)) return;
+  const data = await api({ add: [], remove: [], get: [id] }, 'archive');
+  const meta = data.library.find((m) => m.id === id);
+  const server = (data.entries || []).find((e) => e.id === id);
+  if (!isVocab() || reviewSession.id !== id || !meta || !server?.lesson) return;
+  const local = library.find((x) => x.id === id);
+  if (meta.savedAt === reviewSession.loadedAt || (archivePending.get(id) && local?.savedAt === meta.savedAt)) {
+    reviewSession.loadedAt = meta.savedAt;
+    return;
   }
-  const incoming = padVocab(normalize(meta.lesson));
+  const incoming = padVocab(normalize(server.lesson));
   incoming.meta.kind = 'vocab';
   if (fingerprint(incoming) !== fingerprint(state)) {
-    const edited = fingerprint(state) !== reviewSession.savedFp;
-    if (edited) backupLesson(state, '이 기기 버전');
+    const edited = archivePending.has(id) || fingerprint(state) !== reviewSession.savedFp;
     clearTimeout(archiveTimer);
+    library = library.filter((x) => x.id !== id); // 안 올린 이 기기 사본은 아래 백업이 대신합니다
+    if (edited) backupLesson(state, '이 기기 버전');
     state = incoming;
     applyMarks(state);
     observed = JSON.stringify(state);
     ui.wordOrder = null;
     ui.card = null;
-    reviewSession.title = meta.title || reviewSession.title;
+    reviewSession.title = server.title || reviewSession.title;
     setStatus(edited ? '다른 기기에서 고친 내용으로 바꿨습니다 · 이 기기에서 고친 것은 보관함에 「이 기기 버전」으로 남김' : '다른 기기에서 고친 내용을 받아 왔습니다');
     render();
   }
+  archivePending.delete(id);
+  library = [server, ...library.filter((x) => x.id !== id)].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
   reviewSession.loadedAt = meta.savedAt;
   reviewSession.savedFp = fingerprint(state);
   persist();
@@ -1250,14 +1259,21 @@ function needBackupBar() {
 
 /* ========================= 발음 (TTS) ========================= */
 // 안드로이드 크롬은 cancel() 바로 뒤의 speak()를 삼킬 때가 있어, 읽는 중일 때만 멈추고 잠깐 뒤에 읽습니다.
-// 중국어 음성이 없는 기기(삼성 기본 엔진 등)는 소리가 안 나므로 상태 줄에 알려 줍니다.
+// 소리를 낼 수 없는 경우(중국어 음성이 없는 기기 · 지원하지 않는 브라우저)는 알림창으로 한 번 알려 줍니다.
 const zhVoice = () => {
   const vs = speechSynthesis.getVoices();
   return vs.find((x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang)) || vs.find((x) => /^(zh|cmn)\b/i.test(x.lang));
 };
-const noVoiceText = '이 기기에 중국어 음성이 없습니다 · 기기 설정의 TTS(글자 읽어주기)에서 Google 음성 엔진과 중국어 음성을 받아 주십시오';
+const noVoiceText = '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n기기 설정 → 글자 읽어주기(TTS)에서 기본 엔진을 Google로 바꾸고, 중국어 음성 데이터를 받아 주십시오.';
+let ttsWarned = false;
+function ttsWarn(msg) {
+  if (ttsWarned) return;
+  ttsWarned = true;
+  alert(msg);
+}
 function speak(text) {
-  if (!('speechSynthesis' in window) || !has(text)) return;
+  if (!has(text)) return;
+  if (!('speechSynthesis' in window)) { ttsWarn('이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n크롬에서 열어 주십시오.'); return; }
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (busy) speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text);
@@ -1265,9 +1281,13 @@ function speak(text) {
   u.rate = 0.9;
   const v = zhVoice();
   if (v) u.voice = v;
-  else if (speechSynthesis.getVoices().length) setStatus(noVoiceText);
-  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') setStatus(noVoiceText); };
+  let started = false;
+  u.onstart = u.onend = () => { started = true; };
+  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') ttsWarn(noVoiceText); };
   setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
+  // 오류도 없이 조용히 넘어가는 기기가 있어, 3초 안에 읽기 시작하지 않으면 알려 줍니다.
+  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText); }, 3000);
+  if (!v && speechSynthesis.getVoices().length) ttsWarn(noVoiceText);
 }
 // 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
 // 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
