@@ -545,6 +545,25 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 #picBody .pic-scenes { font-size: 15px; }
 #picBody .pic-ans p { font-size: 16px; line-height: 1.9; }
 @media (max-width: 680px) { #picDialog > .pic-lead { margin: 12px 18px 0; } #picBody { padding: 4px 18px 14px; } }
+/* 받아쓰기 창 */
+#dictDialog > .pic-lead { margin: 14px 24px 0; font-size: 13px; color: var(--muted); }
+#dictBody { padding: 8px 24px 16px; overflow: auto; max-height: calc(100vh - 190px); max-height: calc(100dvh - 190px); }
+.dict-top .seg { margin-left: 0; }
+.dict-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.dict-pos { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.dict-play { display: flex; gap: 8px; margin-bottom: 10px; }
+.dict-play .dict-say { min-width: 96px; }
+#dictMine { width: 100%; font-size: 18px; line-height: 34px; background-image: repeating-linear-gradient(transparent 0 33px, var(--rule) 33px 34px); resize: vertical; }
+.dict-tools { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
+.dict-res { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.dict-lbl { margin: 8px 0 2px; font-size: 12px; color: var(--muted); }
+.dict-lbl .ok { margin-left: 6px; font-weight: 700; }
+.dict-zh { margin: 0; font-size: 18px; line-height: 1.9; word-break: break-all; }
+.dict-from { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
+#dictDialog > .key-tools .dict-nav { display: flex; gap: 8px; margin-right: auto; }
+#dictDialog > .key-tools .dict-nav[hidden] { display: none; }
+#dictDialog > .key-tools .dict-nav .ghost { margin-right: 0; }
+@media (max-width: 680px) { #dictDialog > .pic-lead { margin: 12px 18px 0; } #dictBody { padding: 8px 18px 14px; } }
 .wq-p { margin: 0; font-weight: 500; }
 .grade-print { font-size: 16px; }
 .hints { margin: 6px 0 8px 42px; display: flex; flex-wrap: wrap; gap: 6px; }

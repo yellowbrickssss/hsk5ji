@@ -60,6 +60,7 @@
         <div class="tb-menu">
           <button class="tb-item" data-action="collect">모아 복습</button>
           <button class="tb-item" data-action="collect" data-arg="wrong">오답만</button>
+          <button class="tb-item" data-action="dictation">받아쓰기</button>
         </div>
       </details>
       <details class="tb-more">
@@ -166,6 +167,16 @@
     <button type="button" class="mini ghost" data-action="pic-next">↻ 다른 예제</button>
     <button type="button" class="mini" data-action="pic-use">학습지에 넣기</button>
     <button type="button" class="mini key-submit" data-action="pic-close">닫기</button>
+  </div>
+</dialog>
+
+<dialog class="key-dialog set-dialog no-print" id="dictDialog" aria-labelledby="dictTitle">
+  <h3 id="dictTitle">받아쓰기</h3>
+  <p class="pic-lead">듣기에 나온 문장을 듣고 그대로 적어 보세요. 몇 번이든 다시 들어도 됩니다.</p>
+  <div id="dictBody"></div>
+  <div class="key-tools">
+    <span class="dict-nav" id="dictFoot"><button type="button" class="mini ghost" id="dictPrev" data-action="dict-prev">이전</button><button type="button" class="mini" id="dictNext" data-action="dict-next">다음</button></span>
+    <button type="button" class="mini key-submit" data-action="dict-close">닫기</button>
   </div>
 </dialog>
 

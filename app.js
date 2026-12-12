@@ -1367,7 +1367,7 @@ const waitVoices = (ms) => new Promise((resolve) => {
   const t = setTimeout(resolve, ms);
   speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); resolve(); }, { once: true });
 });
-async function speak(raw, retry = false) {
+async function speak(raw, retry = false, rate = 0.9) {
   const text = zhOnly(raw);
   if (!has(text)) return;
   if (!('speechSynthesis' in window)) { ttsWarn(`이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n${IOS ? '사파리' : '크롬'}에서 열어 주십시오.`); return; }
@@ -1378,13 +1378,13 @@ async function speak(raw, retry = false) {
   const v = zhVoice();
   const again = async (why) => {
     if (gen !== speakGen) return;
-    if (!retry) { await waitVoices(2000); if (gen === speakGen) speak(raw, true); }
+    if (!retry) { await waitVoices(2000); if (gen === speakGen) speak(raw, true, rate); }
     else ttsWarn(noVoiceText, why);
   };
   // 목록에서 중국어 음성을 못 찾아도 그냥 zh-CN으로 읽어 봅니다 (엔진이 알아서 고르는 기기가 많음). 실패하면 아래에서 알림.
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
-  u.rate = 0.9;
+  u.rate = rate;
   if (v) { u.voice = v; u.lang = v.lang; }
   let started = false;
   u.onstart = u.onend = () => { started = true; };
@@ -1839,6 +1839,107 @@ function usePicSet() {
   persist();
   render();
   document.getElementById('sec-write')?.scrollIntoView({ block: 'start' });
+}
+/* ========================= 받아쓰기 (듣기 문장) =========================
+   지금 학습지와 보관함 기록의 듣기 「들린 내용」을 문장으로 나눠 모읍니다. 들은 문장을 적고 원문과 맞춰 봅니다.
+   다시 듣기는 몇 번이든 됩니다. 결과는 저장하지 않습니다 (창을 닫으면 사라짐). */
+const DICT_SPEAKER = /^\s*(?:男[一二12]?|女[一二12]?|问|答|旁白|[AB甲乙])\s*[:：]\s*/;
+function dictSplit(script) {
+  const out = [];
+  for (const line of String(script ?? '').split(/\n+/)) {
+    for (const part of line.match(/[^。！？!?；;…]+(?:[。！？!?；;…]+[”’」』"']?)?/g) || []) {
+      const t = zhOnly(part).replace(DICT_SPEAKER, '').trim();
+      if ((t.match(/\p{Script=Han}/gu) || []).length >= 4) out.push(t);
+    }
+  }
+  return out;
+}
+function dictGather() {
+  const cur = isReviewing() ? draftState : state;
+  const seen = new Set(), here = [], all = [];
+  const add = (L, from, list) => {
+    (L?.listening || []).forEach((q, i) => dictSplit(q.script).forEach((zh) => {
+      const k = dictKey(zh);
+      if (seen.has(k)) return;
+      seen.add(k);
+      const x = { zh, from: `${from} · L${i + 1}` };
+      list.push(x);
+      if (list !== all) all.push(x);
+    }));
+  };
+  if (cur && !isVocabLesson(cur)) add(cur, '지금 학습지', here);
+  const recs = library.filter((x) => x.lesson && !isVocabLesson(x.lesson) && !(session.archiveId && x.id === session.archiveId && here.length))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+  for (const e of recs) add(normalize(e.lesson), `${String(e.date || '').replace(/-/g, '.')} ${e.title || '제목 없음'}`.trim(), all);
+  return { here, all };
+}
+// 비교는 한자·숫자·영문만 (문장부호와 띄어쓰기는 들리지 않으므로 뺌)
+const dictKey = (s) => [...String(s ?? '')].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
+let dict = null; // { here, all, scope, pos, typed: Map, checked: Set }
+function openDictation() {
+  const { here, all } = dictGather();
+  dict = { here, all, scope: here.length ? 'here' : 'all', pos: 0, typed: new Map(), checked: new Set() };
+  showDictation();
+  const d = $('#dictDialog');
+  if (!d.open) d.showModal();
+  if (dict.all.length) $('#dictMine')?.focus();
+}
+const dictList = () => (dict.scope === 'here' ? dict.here : dict.all);
+function dictMarked(raw, ok, cls) { // ok: 비교 글자마다 맞음 여부 · 틀린 글자에 cls
+  let k = 0, out = '';
+  for (const c of raw) {
+    if (!/[\p{L}\p{N}]/u.test(c)) { out += esc(c); continue; }
+    out += ok[k++] ? esc(c) : `<span class="${cls}">${esc(c)}</span>`;
+  }
+  return out;
+}
+function showDictation() {
+  const list = dictList();
+  if (dict.pos >= list.length) dict.pos = Math.max(0, list.length - 1);
+  const tab = (v, label, n) => `<button type="button" class="mini${dict.scope === v ? ' on' : ''}" data-action="dict-scope" data-arg="${v}"${n ? '' : ' disabled'}>${label} <small>${n}</small></button>`;
+  const seg = `<div class="dict-top"><span class="seg">${tab('here', '지금 학습지', dict.here.length)}${tab('all', '전체 기록', dict.all.length)}</span>${list.length ? `<span class="dict-pos">${dict.pos + 1} / ${list.length}</span>` : ''}</div>`;
+  if (!list.length) {
+    $('#dictBody').innerHTML = seg + empty('모을 문장이 없습니다 · 학습지 편집의 듣기 「들린 내용」 칸에 적은 문장이 여기에 모입니다');
+    $('#dictFoot').hidden = true;
+    return;
+  }
+  $('#dictFoot').hidden = false;
+  const x = list[dict.pos];
+  const mine = dict.typed.get(x) || '';
+  const done = dict.checked.has(x);
+  let result = '';
+  if (done) {
+    const a = [...dictKey(x.zh)], b = [...dictKey(mine)];
+    const [ka, kb] = lcsMarks(a, b);
+    const all = ka.every(Boolean) && kb.every(Boolean);
+    result = `<div class="dict-res">
+      <p class="dict-lbl">원문${all ? ' <span class="ok">✓ 모두 맞음</span>' : ''}</p>
+      <p class="dict-zh zh" lang="zh-CN">${dictMarked(x.zh, ka, 'd-miss')}</p>
+      ${has(mine) && !all ? `<p class="dict-lbl">내가 적은 것</p><p class="dict-zh zh" lang="zh-CN">${dictMarked(mine, kb, 'd-wrong')}</p>` : ''}
+      <p class="dict-from">${esc(x.from)}</p>
+    </div>`;
+  }
+  $('#dictBody').innerHTML = `${seg}
+    <div class="dict-play"><button type="button" class="mini dict-say" data-action="dict-say">▶ 듣기</button><button type="button" class="mini ghost" data-action="dict-say" data-arg="slow">천천히</button></div>
+    <textarea class="f lined zh" id="dictMine" lang="zh-CN" rows="2" placeholder="들린 대로 적기" autocomplete="off" spellcheck="false">${esc(mine)}</textarea>
+    <div class="dict-tools"><button type="button" class="mini" data-action="dict-check">${done ? '다시 적기' : '맞춰 보기'}</button></div>
+    ${result}`;
+  $('#dictPrev').disabled = dict.pos === 0;
+  $('#dictNext').disabled = dict.pos >= list.length - 1;
+}
+function dictAct(kind, arg) {
+  if (!dict) return;
+  const list = dictList(), x = list[dict.pos];
+  const box = $('#dictMine');
+  if (x && box) dict.typed.set(x, box.value);
+  if (kind === 'say') { if (x) speak(x.zh, false, arg === 'slow' ? 0.6 : 0.9); return; }
+  if (kind === 'scope') { dict.scope = arg; dict.pos = 0; }
+  if (kind === 'check' && x) {
+    if (dict.checked.has(x)) { dict.checked.delete(x); dict.typed.set(x, ''); } else dict.checked.add(x);
+  }
+  if (kind === 'move') dict.pos = Math.min(Math.max(0, dict.pos + arg), list.length - 1);
+  showDictation();
+  if (kind !== 'check' || !dict.checked.has(dictList()[dict.pos])) $('#dictMine')?.focus();
 }
 // 키워드 칩: 내 답에 이미 쓴 키워드는 ✓ 표시
 function hintChips(w) {
@@ -2910,6 +3011,27 @@ function handleAction(action, arg) {
     case 'pic-close':
       $('#picDialog').close();
       break;
+    case 'dictation':
+      openDictation();
+      break;
+    case 'dict-say':
+      dictAct('say', arg);
+      break;
+    case 'dict-scope':
+      dictAct('scope', arg);
+      break;
+    case 'dict-check':
+      dictAct('check');
+      break;
+    case 'dict-prev':
+      dictAct('move', -1);
+      break;
+    case 'dict-next':
+      dictAct('move', 1);
+      break;
+    case 'dict-close':
+      $('#dictDialog').close();
+      break;
     case 'say':
       speak(getPath(state, arg));
       break;
@@ -3315,6 +3437,15 @@ document.addEventListener('submit', (e) => {
   if (e.target.id !== 'vocabAdd') return;
   e.preventDefault();
   addVocabWord(e.target);
+});
+// 받아쓰기: Ctrl+Enter 맞춰 보기 (맞춰 본 뒤에는 다음 문장)
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || !$('#dictDialog')?.open || !dict) return;
+  e.preventDefault();
+  const x = dictList()[dict.pos];
+  if (!x) return;
+  if (dict.checked.has(x)) { if (dict.pos < dictList().length - 1) dictAct('move', 1); }
+  else dictAct('check');
 });
 // 툴바 드롭다운: Esc로 닫고 그 메뉴 버튼으로 돌아감 (바깥 누르기는 위 click에서 닫음)
 document.addEventListener('keydown', (e) => {
