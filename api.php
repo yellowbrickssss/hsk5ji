@@ -508,6 +508,9 @@ if (isset($_GET['ai'])) {
             clearstatcache(true, $busyFile);
             if ((is_file($busyFile) ? (int) @file_get_contents($busyFile) : 0) > time() - 330) { http_response_code(202); echo json_encode(['more' => count($need), 'busy' => 1]); exit; }
             if (!is_dir($ttsDir)) @mkdir($ttsDir, 0750);
+            // 남은 공간이 20MB 아래면 Gemini를 부르지 않음 (받아도 저장 못 함)
+            $free = function_exists('disk_free_space') ? @disk_free_space($ttsDir) : false;
+            if ($free !== false && $free < 20 * 1024 * 1024) { echo json_encode(['aiFail' => 1, 'error' => 'Disk full']); exit; }
             $busy = function () use ($busyFile) { @file_put_contents($busyFile, (string) time()); };
             $busy();
             register_shutdown_function(function () use ($busyFile) { @unlink($busyFile); });
@@ -574,10 +577,12 @@ if (isset($_GET['ai'])) {
                 }
             }
             if ($pcm === null) { echo json_encode(($fail ?: ['error' => 'Gemini error', 'gemini' => 0]) + ['aiFail' => 1], JSON_UNESCAPED_UNICODE); exit; }
-            $put = function ($path, $wav) use ($ttsDir) {
+            $diskFail = false;
+            $put = function ($path, $wav) use ($ttsDir, &$diskFail) {
                 $tmp = @tempnam($ttsDir, '.tts-');
-                if ($tmp !== false && @file_put_contents($tmp, $wav) === strlen($wav)) @rename($tmp, $path);
-                elseif ($tmp !== false) @unlink($tmp);
+                if ($tmp !== false && @file_put_contents($tmp, $wav) === strlen($wav) && @rename($tmp, $path)) return;
+                if ($tmp !== false) @unlink($tmp);
+                $diskFail = true;
             };
             $parts = count($chunk) === 1 ? [$pcm] : pcmLines($pcm, $rate, $chunk);
             if ($parts) foreach ($parts as $j => $seg) $put($ttsBase($chunk[$j], $conf['tts']) . '.wav', pcmWav($seg, $rate));
@@ -586,6 +591,7 @@ if (isset($_GET['ai'])) {
                 @file_put_contents($oneFile, json_encode($one));
                 ttsLog($dir, ['s' => 'split', 'n' => count($chunk)]);
             }
+            if ($diskFail) { echo json_encode(['aiFail' => 1, 'error' => 'Disk full']); exit; }
             $left = count($missing());
             if ($left) { http_response_code(202); echo json_encode(['more' => $left]); exit; }
         }

@@ -2978,6 +2978,7 @@ async function aiFetch(q, payload, wait = 10000) {
     const res = await fetch(`./api.php?ai=${q}`, opts);
     const data = await res.json().catch(() => null);
     if (!res.ok || res.headers.get('X-Lesson-API') !== '1') throw Object.assign(new Error(), { status: res.status, data });
+    if (data?.aiFail && data.error === 'Disk full') throw Object.assign(new Error(), { status: 507, data, asked: diskFullAsk() });
     if (data?.aiFail) throw Object.assign(new Error(), { status: 502, data }); // Gemini 오류는 200 + aiFail로 옴
     return data;
   } catch (err) {
@@ -2985,6 +2986,16 @@ async function aiFetch(q, payload, wait = 10000) {
     throw err;
   } finally { clearTimeout(timer); }
 }
+// 서버 저장 공간이 모자라 음성을 저장하지 못함: 받아 둔 음성을 지울지 한 번 물음 (물었으면 다른 알림은 띄우지 않음)
+let diskAsked = false;
+function diskFullAsk() {
+  if (diskAsked) return true;
+  diskAsked = true;
+  if (confirm('서버 저장 공간이 부족해 음성을 저장하지 못했습니다.\n\n받아 둔 Gemini 음성을 모두 지울까요?\n(지운 음성은 다시 누르면 새로 받습니다)'))
+    aiFetch('tts-clear', {}, 60000).then((r) => alert(`받아 둔 음성 ${r.removed}개를 지웠습니다.`)).catch(() => {});
+  return true;
+}
+const aiAlert = (err, msg) => { if (!err?.asked) alert(msg); };
 async function loadAiStatus() {
   if (!web || SHARE || !accessKey()) return;
   try {
@@ -3036,6 +3047,7 @@ function aiErrorCause(err) {
     return ['Gemini가 답을 주지 못했습니다.', `Gemini ${g} · Google 쪽 오류 (잠시 뒤 다시)`];
   }
   if (st === 409 && e === 'TTS not configured') return ['Gemini 음성이 꺼져 있습니다.', '설정 → AI 도우미 → 읽어 주기가 「기기 음성」'];
+  if (e === 'Disk full') return ['서버 저장 공간이 부족합니다.', '호스팅 용량이 거의 다 차서 음성 파일을 저장하지 못함 (설정 → 음성 지우기)'];
   if (st === 409) return ['AI 도우미가 꺼져 있습니다.', '설정 → AI 도우미에 API 키가 없음'];
   if (st === 429 && e === 'Daily limit') return ['오늘 쓸 수 있는 횟수를 다 썼습니다.', '이 사이트의 하루 제한 (글 1000번 · 음성 3000번, 한국 시간 자정에 풀림)'];
   if (st === 429) return ['요청이 너무 잦습니다.', '이 사이트의 10분 제한 (글 100번 · 음성 300번). 10분쯤 뒤 다시'];
@@ -3102,7 +3114,7 @@ async function aiAsk(path) {
     if (host === state) persist();
   } catch (err) {
     if (err.status === 401) authLost();
-    alert(aiErrorText(err));
+    aiAlert(err, aiErrorText(err));
   } finally {
     aiBusy.delete(path);
     render();
@@ -3330,7 +3342,7 @@ async function geminiSpeak(text, rate, gen) {
   const t0 = Date.now();
   try { bufs = await fetchLines([text]); } catch (err) {
     if (err.status === 401) { authLost(); return true; }
-    if (!gTtsWarned) { gTtsWarned = true; alert(`Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
     return false;
   }
   if (gen !== speakGen) return true; // 그사이 다른 ▶를 누름
@@ -3379,7 +3391,7 @@ async function ttsAll() {
     bufs = await fetchLines(lines, { onMore: (n) => { ttsAllLoading = ttsWaitText(n); paintTtsAll(); } });
   } catch (err) {
     if (err.status === 401) authLost();
-    alert(aiErrorText(err) + (err.status === 401 ? "" : await ttsLogText()));
+    aiAlert(err, aiErrorText(err) + (err.status === 401 ? "" : await ttsLogText()));
     return;
   } finally {
     ttsAllLoading = '';
@@ -3423,7 +3435,7 @@ async function ttsListenAll() {
     document.querySelectorAll('.tts-listen').forEach((b) => doneFlash(b, '듣기 음성 미리 받기'));
   } catch (err) {
     if (err.status === 401) authLost();
-    alert(aiErrorText(err) + (err.status === 401 ? '' : await ttsLogText()));
+    aiAlert(err, aiErrorText(err) + (err.status === 401 ? '' : await ttsLogText()));
   } finally {
     if (ttsListenLoading) { ttsListenLoading = ''; paintTtsListen(); }
   }
@@ -3440,7 +3452,7 @@ async function quoteSay() {
   let buf;
   try { [buf] = await fetchLines([line]); } catch (err) {
     if (err.status === 401) { authLost(); return; }
-    if (!gTtsWarned) { gTtsWarned = true; alert(`Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
     if (gen === speakGen) speak(line, false, 0.9, true);
     return;
   }
@@ -3457,7 +3469,7 @@ async function quoteTtsAll(btn = document.querySelector('[data-action="quote-tts
   } catch (err) {
     if (btn) { btn.disabled = false; btn.textContent = label; }
     if (err.status === 401) authLost();
-    alert(aiErrorText(err) + (err.status === 401 ? '' : await ttsLogText()));
+    aiAlert(err, aiErrorText(err) + (err.status === 401 ? '' : await ttsLogText()));
   }
 }
 async function listenSay(q) {
@@ -3470,7 +3482,7 @@ async function listenSay(q) {
   let bufs;
   try { bufs = await fetchLines(lines); } catch (err) {
     if (err.status === 401) { authLost(); return; }
-    if (!gTtsWarned) { gTtsWarned = true; alert(`Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
     if (gen === speakGen) speak(q.script, false, 0.9, true);
     return;
   }
@@ -3619,7 +3631,7 @@ async function genAudio(play = false) {
     gen.audio = 'fail';
     genPaintSay();
     if (err.status === 401) authLost();
-    else if (play) alert(`Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`);
+    else if (play) aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`);
     if (play) speak(it.script, false, 0.9, true);
   }
 }
@@ -3684,7 +3696,7 @@ async function genAddWords() {
     }
   } catch (err) {
     if (err.status === 401) { authLost(); genPaintWords(); return; }
-    alert(`병음·뜻을 받지 못해 한자만 넣습니다.\n\n${aiErrorText(err)}`);
+    aiAlert(err, `병음·뜻을 받지 못해 한자만 넣습니다.\n\n${aiErrorText(err)}`);
   }
   const title = await intoAiLesson((L) => {
     for (const w of words) {
@@ -3776,7 +3788,7 @@ async function genFeedback() {
     if (gen.item === it) gen.fb = { ...r.data, at: r.at, model: r.model, src: gen.mine };
   } catch (err) {
     if (err.status === 401) authLost();
-    alert(aiErrorText(err));
+    aiAlert(err, aiErrorText(err));
   } finally {
     gen.fbBusy = false;
     genShow();
@@ -4389,7 +4401,7 @@ function handleAction(action, arg) {
         if (lines) lines.forEach((l) => lineBufs.delete(l)); else lineBufs.clear();
         waStop(); wa.buf = null; wa.key = '';
         alert(`음성 ${r.removed}개를 지웠습니다.`);
-      }).catch((err) => alert(aiErrorText(err)));
+      }).catch((err) => aiAlert(err, aiErrorText(err)));
       break;
     }
     case 'ai-remove':
