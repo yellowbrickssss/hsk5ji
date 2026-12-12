@@ -1562,7 +1562,7 @@ function editWriting() {
         <div class="full">${inp(`writing.${i}.label`, w.label, '', '유형명')}</div>
         <div>${inp(`writing.${i}.guide`, w.guide, '', '유형 설명')}</div>
         <div>${inp(`writing.${i}.target`, w.target, '', '권장 글자 수')}</div>
-        <div class="full">${inp(`writing.${i}.prompt`, w.prompt, '', w.kind === 'essay100' ? '그림·자료를 보고 100자 이상 서술할 문제' : '제시문을 바탕으로 200자 이상 의견을 쓰는 문제')}</div>
+        <div class="full">${area(`writing.${i}.prompt`, w.prompt, '', w.kind === 'essay100' ? '그림·자료를 보고 100자 이상 서술할 문제' : '제시문을 바탕으로 200자 이상 의견을 쓰는 문제', /\n/.test(w.prompt) ? 4 : 2)}</div>
         <div>${inp(`writing.${i}.hints`, w.hints, '', '개요·키워드·문단 구조', true)}</div>
         <div>${inp(`writing.${i}.answer`, w.answer, '', '모범답안 / 문단 예시', true)}</div>
       </div>
@@ -1758,6 +1758,70 @@ function answerBox(w, i) {
     ${mineRow}
   </div>`;
 }
+/* ========================= 쓰기 예제 (100자 · 그림 보고 쓰기) =========================
+   기출 그림 대신, 네 장면을 한글로 설명합니다. 장면을 떠올리며 중국어로 이야기를 씁니다.
+   ↻ 버튼으로 다른 예제로 바꿉니다. 예제를 더하려면 이 목록에 한 줄씩 추가하면 됩니다. */
+const PIC_SETS = [
+  { s: ['맑은 주말, 두 사람이 공원에서 산책하며 사진을 찍는다', '갑자기 먹구름이 끼고 비가 쏟아진다. 둘 다 우산이 없다', '근처 정자로 뛰어가 비를 피한다', '비가 그치고 하늘에 무지개가 뜬다. 둘이 웃는다'],
+    k: '周末, 突然, 下雨, 躲雨, 彩虹',
+    a: '周末天气很好，小王和女朋友一起去公园散步。他们一边走一边聊天，还拍了很多照片。没想到，突然下起了大雨，他们都没带伞。两个人赶紧跑到旁边的亭子里躲雨。过了一会儿，雨停了，天空中出现了一道美丽的彩虹。他们觉得虽然被雨淋湿了，但是这一天过得非常开心。' },
+  { s: ['알람이 울리는데 남자가 계속 자고 있다', '시계를 보고 놀라 아침도 못 먹고 뛰어나간다', '버스가 막 떠나 버려서 택시를 탄다', '회사에 도착하니 회의가 이미 시작됐고 팀장이 언짢아한다'],
+    k: '闹钟, 睡懒觉, 错过, 打车, 迟到',
+    a: '昨天晚上小李加班到很晚，早上闹钟响了他也没听见，结果睡了懒觉。醒来一看时间，他马上起床，连早饭都没吃就跑出了家门。可是他还是错过了公交车，只好打车去公司。到公司的时候，会议已经开始了，经理看起来很不高兴。小李很后悔，他决定以后一定要早点儿睡觉，再也不迟到了。' },
+  { s: ['퇴근길에 남자가 길에 떨어진 지갑을 줍는다', '열어 보니 돈, 카드, 신분증이 들어 있다', '근처 파출소에 지갑을 맡긴다', '다음 날 지갑 주인이 선물을 들고 찾아와 고마워한다'],
+    k: '钱包, 捡到, 身份证, 派出所, 感谢',
+    a: '一天下午，小张在回家的路上捡到了一个钱包。他打开一看，里面有一些钱、几张银行卡和一张身份证。小张想，丢钱包的人现在一定很着急，于是他马上把钱包送到了附近的派出所。第二天，钱包的主人找到了小张，拿着礼物来感谢他。小张笑着说：“这是我应该做的。”' },
+  { s: ['엄마 생일, 딸이 인터넷 영상을 보며 요리를 시작한다', '불이 너무 세서 음식이 타고 부엌에 연기가 가득하다', '집에 온 엄마가 화내지 않고 차근차근 가르쳐 준다', '함께 차린 음식을 온 가족이 맛있게 먹으며 딸을 칭찬한다'],
+    k: '做菜, 网上, 糊, 耐心, 夸',
+    a: '今天是妈妈的生日，女儿想给妈妈做一顿饭。她在网上找了一个做菜的视频，一边看一边做。可是因为火太大，菜很快就炒糊了，厨房里都是烟。妈妈回来以后，不但没有生气，还耐心地教她怎么做。最后，她们一起做了一桌子好吃的菜。全家人吃得很开心，都夸女儿进步了。' },
+  { s: ['명절 뒤 체중계에 올라간 남자가 깜짝 놀란다', '다음 날 헬스장에 등록한다', '처음에는 너무 힘들어 땀을 뻘뻘 흘리며 포기하고 싶어 한다', '한 달 뒤 날씬하고 건강해진 모습으로 웃고 있다'],
+    k: '体重, 健身房, 坚持, 辛苦, 效果',
+    a: '春节以后，小刘站在体重秤上一看，发现自己胖了五公斤，他吓了一跳。第二天，他就去附近的健身房办了一张卡。刚开始锻炼的时候，他觉得特别辛苦，每次都累得满头大汗，好几次都想放弃。但是他还是坚持了下来。一个月以后，他不但瘦了，身体也比以前健康多了。他终于明白，只要坚持，就一定会有效果。' },
+  { s: ['친구가 이사하는데 짐이 산더미다', '친구들이 와서 짐을 상자에 나눠 담는다', '무거운 상자를 함께 들어 차에 싣는다. 모두 지쳤지만 즐겁다', '새집에서 다 같이 훠궈를 먹는다'],
+    k: '搬家, 箱子, 帮忙, 累, 请客',
+    a: '上个周末，我的好朋友小陈搬家了。他的东西特别多，一个人根本搬不完，所以他请我们几个朋友来帮忙。我们把书、衣服和厨房用品一件一件地放进箱子里，再把很重的箱子搬上车。虽然大家都累得不得了，但是一边干活一边聊天，觉得很有意思。搬完家以后，小陈在新家请我们吃了一顿火锅，大家都很高兴。' },
+  { s: ['비 오는 밤, 아파트 앞에서 젖은 강아지가 떨고 있다', '여자가 강아지를 안고 집에 가서 씻기고 밥을 준다', '단지 곳곳에 강아지를 찾는 전단을 붙인다', '며칠 뒤 할머니가 찾아와 강아지를 안고 기뻐서 운다'],
+    k: '小狗, 可怜, 抱, 贴, 主人',
+    a: '一个下雨的晚上，小美在楼下看见一只小狗，它全身都湿了，看起来非常可怜。小美把它抱回了家，给它洗了澡，还给它准备了吃的。她想小狗的主人一定很着急，就在小区里贴了很多寻狗启事。三天以后，一位老奶奶来到小美家，看到小狗高兴得哭了。原来这只小狗是她的孙子送给她的礼物。' },
+  { s: ['여학생이 다음 달 중국어 시험 공고를 본다', '매일 수업 뒤 도서관에서 문을 닫을 때까지 공부한다', '시험 날 시험장에서 손에 땀이 날 만큼 긴장한다', '한 달 뒤 합격 소식을 받고 기뻐한다'],
+    k: '考试, 图书馆, 复习, 紧张, 通过',
+    a: '小金打算参加下个月的汉语水平考试。为了取得好成绩，她每天下课以后都去图书馆复习，常常学到图书馆关门才回家。考试那天，她走进考场的时候特别紧张，手心都出汗了。不过，因为准备得很充分，她很快就冷静下来，认真地回答了每一道题。一个月以后，她收到了成绩，她顺利地通过了考试。' },
+  { s: ['붐비는 지하철에서 남자가 고개를 숙이고 휴대폰을 본다', '급하게 내리면서 휴대폰을 자리에 두고 내린다', '역을 나와서야 알아차리고 역무원에게 사정을 말한다', '역무원이 다음 역에 연락해 주고, 남자가 휴대폰을 되찾는다'],
+    k: '地铁, 手机, 落, 工作人员, 找回',
+    a: '今天早上，小林坐地铁去上班。车上人很多，他一直低头看手机。到站的时候，他急急忙忙地下了车，却把手机落在了座位上。走出车站以后，他才发现手机不见了，急得不知道怎么办。他马上找到车站的工作人员说明情况。工作人员给下一站打了电话，半个小时以后，小林终于找回了手机。' },
+  { s: ['아빠가 할머니를 모시고 산책을 나간다', '그 사이 엄마와 아이가 몰래 케이크를 사고 거실을 꾸민다', '할머니가 문을 열자 모두 「생일 축하해요」를 외치고 할머니가 감동한다', '온 가족이 케이크 앞에서 사진을 찍는다'],
+    k: '生日, 偷偷, 蛋糕, 惊喜, 照片',
+    a: '下周六是奶奶七十岁的生日，全家人决定给她一个惊喜。那天，爸爸找借口带奶奶出去散步，我和妈妈就在家里偷偷地准备。我们买了一个大蛋糕，还把客厅布置得很漂亮。奶奶一推开门，大家一起喊“生日快乐”，奶奶又吃惊又感动。最后，我们全家人一起拍了一张照片，这是奶奶最喜欢的一张照片。' },
+];
+const picPrompt = (set) => set.s.map((x, k) => `${k + 1}. ${x}`).join('\n');
+// 쓰기 예제 창: 학습지와 따로 열어 보고, 마음에 들면 학습지의 100자 쓰기 칸에 넣습니다.
+let picShown = -1;
+function showPicSet(next = false) {
+  if (next || picShown < 0) {
+    let n = Math.floor(Math.random() * PIC_SETS.length);
+    if (PIC_SETS.length > 1 && n === picShown) n = (n + 1 + Math.floor(Math.random() * (PIC_SETS.length - 1))) % PIC_SETS.length;
+    picShown = n;
+  }
+  const set = PIC_SETS[picShown];
+  $('#picBody').innerHTML = `<ol class="pic-scenes">${set.s.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>
+    <div class="hints">${set.k.split(/[,，、]/).map((h) => `<span class="chip zh">${esc(h.trim())}</span>`).join('')}</div>
+    <details class="pic-ans"><summary>모범답안 보기</summary><p class="zh">${esc(set.a)}</p></details>
+    <p class="set-ver">${picShown + 1} / ${PIC_SETS.length}</p>`;
+  const d = $('#picDialog');
+  if (!d.open) d.showModal();
+}
+function usePicSet() {
+  const i = state.writing.findIndex((w) => w.kind === 'essay100');
+  const w = state.writing[i];
+  if (!w || picShown < 0) return;
+  if ((has(w.prompt) || has(w.mine)) && !confirm('학습지의 100자 쓰기에 적힌 내용 대신 이 예제를 넣을까요?')) return;
+  const set = PIC_SETS[picShown];
+  Object.assign(w, { pic: picShown, prompt: picPrompt(set), hints: set.k, answer: set.a, mine: '', revealed: false, grade: '' });
+  $('#picDialog').close();
+  persist();
+  render();
+  document.getElementById('sec-write')?.scrollIntoView({ block: 'start' });
+}
 // 키워드 칩: 내 답에 이미 쓴 키워드는 ✓ 표시
 function hintChips(w) {
   if (!has(w.hints)) return '';
@@ -1778,7 +1842,7 @@ function studyWriting(show = () => true) {
       const done = reviewSession?.collect && w.grade === 'o'; // 모아 복습에서 ○로 다시 매긴 쓰기는 흐리게
       return `<div class="wq${w.revealed ? ' is-revealed' : ''}${has(w.mine) && has(w.answer) ? ' has-diff' : ''}${done ? ' is-done' : ''}">
         <div class="wq-head"><span class="s-no">W${n + 1}</span><p class="wq-p">${esc(w.label || `쓰기 ${n + 1}`)} · ${esc(w.guide || '')}${w.target ? ` · ${esc(String(w.target))}자 이상` : ''}${w._from ? ` <small class="muted">${esc(w._from.replace(/-/g, '.'))}</small>` : ''}</p>${w.grade ? `<span class="grade-print">${marks[w.grade]}</span>` : ''}</div>
-        <p class="q-exp">${esc(w.prompt)}</p>
+        <p class="q-exp wq-prompt">${nl2br(w.prompt)}</p>
         ${hints}
         <textarea class="f lined zh" rows="${w.kind === 'essay200' ? 6 : 4}" lang="zh-CN" data-bind="writing.${i}.mine" placeholder="${esc(w.target ? `${w.target}자 이상으로 써 보십시오` : '중국어로 써 보십시오')}">${esc(w.mine)}</textarea>
         <div class="print-text zh exam-hide">${has(w.mine) ? nl2br(w.mine) : '<span class="muted">(작성 안 함)</span>'}</div>
@@ -2759,6 +2823,18 @@ function handleAction(action, arg) {
     }
     case 'bulk-apply':
       bulkApply(arg);
+      break;
+    case 'pic-open':
+      showPicSet();
+      break;
+    case 'pic-next':
+      showPicSet(true);
+      break;
+    case 'pic-use':
+      usePicSet();
+      break;
+    case 'pic-close':
+      $('#picDialog').close();
       break;
     case 'say':
       speak(getPath(state, arg));

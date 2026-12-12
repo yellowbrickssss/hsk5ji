@@ -530,7 +530,13 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 
 /* ---------- 작문 ---------- */
 .wq { padding: 16px 0; border-bottom: 1px dashed #d8d8d8; }
-.wq-head { display: grid; grid-template-columns: 34px 1fr auto; gap: 8px; }
+.wq-head { display: grid; grid-template-columns: 34px 1fr auto auto; gap: 8px; align-items: start; }
+.wq-prompt { line-height: 1.7; }
+.pic-scenes { margin: 10px 0; padding-left: 22px; line-height: 1.8; }
+.pic-ans { margin: 10px 0; }
+.pic-ans summary { cursor: pointer; font-size: 13px; }
+.pic-ans p { margin: 8px 0 0; line-height: 1.8; }
+#picDialog .hints { margin: 6px 0 8px; }
 .wq-p { margin: 0; font-weight: 500; }
 .grade-print { font-size: 16px; }
 .hints { margin: 6px 0 8px 42px; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -963,6 +969,7 @@ body:not(.has-server) .server-only { display: none; }
 .home-welcome[hidden] { display: none; }
 .home-welcome h2 { margin: 0 0 8px; font-size: 16px; }
 .home-welcome h2::before { content: '▣ '; color: var(--ink); }
+.home-lead { margin: 0 0 10px; font-size: 13px; }
 .home-steps { margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .home-steps li { position: relative; padding: 5px 0 5px 34px; font-size: 14px; line-height: 1.6; counter-increment: step; }
 .home-steps li::before {
