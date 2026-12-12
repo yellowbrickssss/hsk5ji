@@ -531,12 +531,20 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 /* ---------- 작문 ---------- */
 .wq { padding: 16px 0; border-bottom: 1px dashed #d8d8d8; }
 .wq-head { display: grid; grid-template-columns: 34px 1fr auto auto; gap: 8px; align-items: start; }
-.wq-prompt { line-height: 1.7; }
+.wq .wq-prompt { margin: 10px 0 12px 42px; font-size: 15px; line-height: 1.8; color: #333; }
+.wq .hints { margin-bottom: 12px; }
+.wq-mine { margin: 0 0 0 42px; width: calc(100% - 42px); padding: 10px 14px; border: 1px solid #d6d6d6; border-radius: var(--r); background: #fff; font-size: 18px; line-height: 1.9; word-break: break-all; }
+.wq textarea.f { font-size: 18px; line-height: 34px; background-image: repeating-linear-gradient(transparent 0 33px, var(--rule) 33px 34px); }
 .pic-scenes { margin: 10px 0; padding-left: 22px; line-height: 1.8; }
 .pic-ans { margin: 10px 0; }
 .pic-ans summary { cursor: pointer; font-size: 13px; }
 .pic-ans p { margin: 8px 0 0; line-height: 1.8; }
 #picDialog .hints { margin: 6px 0 8px; }
+#picDialog > .pic-lead { margin: 14px 24px 0; font-size: 13px; color: var(--muted); }
+#picBody { padding: 4px 24px 16px; overflow: auto; max-height: calc(100vh - 190px); max-height: calc(100dvh - 190px); }
+#picBody .pic-scenes { font-size: 15px; }
+#picBody .pic-ans p { font-size: 16px; line-height: 1.9; }
+@media (max-width: 680px) { #picDialog > .pic-lead { margin: 12px 18px 0; } #picBody { padding: 4px 18px 14px; } }
 .wq-p { margin: 0; font-weight: 500; }
 .grade-print { font-size: 16px; }
 .hints { margin: 6px 0 8px 42px; display: flex; flex-wrap: wrap; gap: 6px; }
@@ -844,7 +852,8 @@ body:not(.has-server) .server-only { display: none; }
   .mini { padding: 5px 11px; }
   .opts { margin-left: 0; }
   .q-tools, .q-result, .attempts { margin-left: 0; }
-  .wq textarea, .wq .wq-tools, .wq .answer-box, .wq .print-text, .hints { margin-left: 0; width: 100%; }
+  .wq textarea, .wq .wq-tools, .wq .answer-box, .wq .print-text, .hints, .wq .wq-mine { margin-left: 0; width: 100%; }
+  .wq .wq-prompt { margin-left: 0; }
   .wq-tools { flex-wrap: wrap; }
 }
 

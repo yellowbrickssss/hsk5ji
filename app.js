@@ -1565,6 +1565,7 @@ function editWriting() {
         <div class="full">${area(`writing.${i}.prompt`, w.prompt, '', w.kind === 'essay100' ? '그림·자료를 보고 100자 이상 서술할 문제' : '제시문을 바탕으로 200자 이상 의견을 쓰는 문제', /\n/.test(w.prompt) ? 4 : 2)}</div>
         <div>${inp(`writing.${i}.hints`, w.hints, '', '개요·키워드·문단 구조', true)}</div>
         <div>${inp(`writing.${i}.answer`, w.answer, '', '모범답안 / 문단 예시', true)}</div>
+        <div class="full">${area(`writing.${i}.mine`, w.mine, '', '내가 쓴 글 (학습에서 모범답안과 비교)', 3, true)}</div>
       </div>
     </div>`)
     .join('');
@@ -1739,7 +1740,7 @@ function studySentences() {
   return section('sec-sent', '03', '독해 연결 표현', `阅读 · ${list.length}개`, `<ol class="sents">${items}</ol>`);
 }
 // 모범답안 + 내 답 비교: 노란색 = 내가 빠뜨린 글자, 빨간 물결 = 모범답안에 없는 글자
-function answerBox(w, i) {
+function answerBox(w, i, grid = false) {
   if (!has(w.answer)) return '';
   const ans = [...normZh(w.answer)];
   let ansHtml = esc(w.answer);
@@ -1750,7 +1751,9 @@ function answerBox(w, i) {
     const pct = Math.round(((len * 2) / (mine.length + ans.length)) * 100);
     ansHtml = ans.map((c, k) => (ka[k] ? esc(c) : `<mark class="d-miss">${esc(c)}</mark>`)).join('');
     const mineHtml = mine.map((c, k) => (km[k] ? esc(c) : `<span class="d-wrong">${esc(c)}</span>`)).join('');
-    mineRow = `<div class="ab-row"><span class="lbl">내 답</span><span class="zh ab-txt">${mineHtml}</span><span class="match">일치 ${pct}%</span></div>
+    mineRow = grid
+      ? `<p class="ab-legend"><mark class="d-miss">노란색</mark> 빠뜨린 글자 · <span class="d-wrong">빨간 물결</span> 모범답안에 없는 글자 (내 글) <span class="match">일치 ${pct}%</span></p>`
+      : `<div class="ab-row"><span class="lbl">내 답</span><span class="zh ab-txt">${mineHtml}</span><span class="match">일치 ${pct}%</span></div>
       <p class="ab-legend"><mark class="d-miss">노란색</mark> 빠뜨린 글자 · <span class="d-wrong">빨간 물결</span> 모범답안에 없는 글자</p>`;
   }
   return `<div class="answer-box exam-hide">
@@ -1831,6 +1834,21 @@ function hintChips(w) {
     return `<span class="chip zh${used ? ' used' : ''}">${esc(h.trim())}</span>`;
   }).join('')}</div>`;
 }
+// 학습에서는 쓴 글을 읽기 전용으로 보여 줍니다. 모범답안을 열면 모범답안에 없는 글자에 빨간 물결.
+let wEditing = new Set();
+function mineView(w) {
+  const raw = String(w.mine ?? '');
+  let ng = [];
+  if (w.revealed && has(w.answer)) ng = lcsMarks([...normZh(raw)], [...normZh(w.answer)])[0].map((ok) => !ok);
+  let k = 0, out = '';
+  for (const c of raw) {
+    if (c === '\n') { out += '<br>'; continue; }
+    if (/\s/.test(c)) continue;
+    const d = esc(HALF_PUNCT[c] || c);
+    out += ng[k++] ? `<span class="d-wrong">${d}</span>` : d;
+  }
+  return `<div class="wq-mine zh no-print" lang="zh-CN">${out}</div>`;
+}
 function studyWriting(show = () => true) {
   const list = state.writing.map((w, i) => ({ w, i })).filter((x) => has(x.w.prompt) && show(x.w));
   if (!list.length) return section('sec-write', '05', '쓰기 유형 훈련', '写作', empty('문제 없음'));
@@ -1840,17 +1858,20 @@ function studyWriting(show = () => true) {
       const hints = hintChips(w);
       const count = normZh(w.mine).length;
       const done = reviewSession?.collect && w.grade === 'o'; // 모아 복습에서 ○로 다시 매긴 쓰기는 흐리게
+      // 학습에서는 쓴 글을 읽기 전용으로 보여 줍니다 (비어 있거나 「고쳐 쓰기」를 누르면 입력 칸)
+      const writing = !has(w.mine) || wEditing.has(i);
+      const editBtn = wEditing.has(i) || has(w.mine) ? `<button class="mini ghost" data-action="w-edit" data-arg="${i}">${wEditing.has(i) ? '완료' : '고쳐 쓰기'}</button>` : '';
       return `<div class="wq${w.revealed ? ' is-revealed' : ''}${has(w.mine) && has(w.answer) ? ' has-diff' : ''}${done ? ' is-done' : ''}">
         <div class="wq-head"><span class="s-no">W${n + 1}</span><p class="wq-p">${esc(w.label || `쓰기 ${n + 1}`)} · ${esc(w.guide || '')}${w.target ? ` · ${esc(String(w.target))}자 이상` : ''}${w._from ? ` <small class="muted">${esc(w._from.replace(/-/g, '.'))}</small>` : ''}</p>${w.grade ? `<span class="grade-print">${marks[w.grade]}</span>` : ''}</div>
         <p class="q-exp wq-prompt">${nl2br(w.prompt)}</p>
         ${hints}
-        <textarea class="f lined zh" rows="${w.kind === 'essay200' ? 6 : 4}" lang="zh-CN" data-bind="writing.${i}.mine" placeholder="${esc(w.target ? `${w.target}자 이상으로 써 보십시오` : '중국어로 써 보십시오')}">${esc(w.mine)}</textarea>
+        ${writing ? `<textarea class="f lined zh" rows="${w.kind === 'essay200' ? 6 : 4}" lang="zh-CN" data-bind="writing.${i}.mine" placeholder="${esc(w.target ? `${w.target}자 이상으로 써 보십시오` : '중국어로 써 보십시오')}">${esc(w.mine)}</textarea>` : mineView(w)}
         <div class="print-text zh exam-hide">${has(w.mine) ? nl2br(w.mine) : '<span class="muted">(작성 안 함)</span>'}</div>
         <div class="blank-lines exam-only"></div>
-        <div class="wq-tools no-print"><span class="hint-s">현재 ${count}자</span><button class="mini" data-action="reveal" data-arg="writing.${i}">${w.revealed ? '모범답안 숨기기' : '모범답안 보기'}</button><span class="grade">${Object.keys(marks)
+        <div class="wq-tools no-print"><span class="hint-s">현재 ${count}자</span>${editBtn}<button class="mini" data-action="reveal" data-arg="writing.${i}">${w.revealed ? '모범답안 숨기기' : '모범답안 보기'}</button><span class="grade">${Object.keys(marks)
             .map((g) => `<button class="g${w.grade === g ? ' on' : ''}" data-action="grade" data-arg="writing.${i}|${g}" title="자가평가">${marks[g]}</button>`)
             .join('')}</span></div>
-        ${answerBox(w, i)}
+        ${answerBox(w, i, !writing)}
       </div>`;
     })
     .join('');
@@ -2824,6 +2845,13 @@ function handleAction(action, arg) {
     case 'bulk-apply':
       bulkApply(arg);
       break;
+    case 'w-edit': {
+      const i = Number(arg);
+      if (wEditing.has(i)) wEditing.delete(i); else wEditing.add(i);
+      render();
+      if (wEditing.has(i)) document.querySelector(`[data-bind="writing.${i}.mine"]`)?.focus();
+      break;
+    }
     case 'pic-open':
       showPicSet();
       break;
@@ -3177,12 +3205,12 @@ document.addEventListener('input', (e) => {
       const i = Number(wm[1]);
       const w = state.writing[i];
       const card = el.closest('.wq');
-      card.classList.toggle('has-diff', has(w.mine) && has(w.answer));
-      const cnt = card.querySelector('.hint-s');
+      if (card) card.classList.toggle('has-diff', has(w.mine) && has(w.answer));
+      const cnt = card?.querySelector('.hint-s');
       if (cnt) cnt.textContent = `현재 ${normZh(w.mine).length}자`;
-      const chips = card.querySelector('.hints');
+      const chips = card?.querySelector('.hints');
       if (chips) chips.outerHTML = hintChips(w);
-      const box = card.querySelector('.answer-box');
+      const box = card?.querySelector('.answer-box');
       if (box) box.outerHTML = answerBox(w, i);
     }
     if ('rerender' in el.dataset) {
