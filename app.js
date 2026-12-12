@@ -609,9 +609,9 @@ function backupLesson(lesson, note) {
   archiveChange(entry.id, true);
   return true;
 }
-function saveToLibrary(silent = false) {
+function saveToLibrary(silent = false, force = false) {
   if (isReviewing()) return saveReviewResult();
-  if (!hasContent()) return false;
+  if (!force && !hasContent()) return false;
   const entry = upsertArchive(state, (state.meta.lid && sameLessonId(state)) || session.archiveId || sameLessonId(state));
   session.archiveId = entry.id;
   session.archivedFp = fingerprint(state);
@@ -1137,7 +1137,52 @@ function download(name, data) {
 }
 function saveFile() {
   download(fileBase() + '.json', { app: 'zh-notepad', version: 1, savedAt: new Date().toISOString(), lesson: state });
-  setStatus('파일로 저장했습니다');
+  setStatus('파일로 받았습니다');
+}
+/* ---------- 저장 버튼: 지금 화면을 보관함에 넣고 (비어 있어도), 서버 사이트면 자동 동기화를 기다리지 않고 바로 올림 ---------- */
+let saving = false;
+const waitIdle = async (busyNow) => { for (let i = 0; i < 150 && busyNow(); i++) await new Promise((r) => setTimeout(r, 100)); };
+async function saveNow() {
+  if (SHARE || saving) return;
+  saving = true;
+  const label = $('[data-action="save"] span');
+  if (label) label.textContent = '저장 중';
+  let done = false;
+  try {
+    clearTimeout(archiveTimer);
+    ensureLid(); // 같은 학습지는 몇 번을 눌러도 보관함 기록 하나로
+    if (isVocab()) upsertArchive(state, reviewSession.id, reviewSession.title); // 빈 단어 학습지도 보관
+    if (isReviewing()) saveReviewResult(true); // 모아 복습은 원래 기록에 반영만 (학습지로 올리지 않음)
+    else saveToLibrary(true, true);
+    persist();
+    renderShelf();
+    let ok = true;
+    if (web) {
+      if (canSyncLesson()) {
+        clearTimeout(syncTimer);
+        await waitIdle(() => busy);
+        due = 0;
+        await syncLesson();
+        ok = !dirty && !!baseAt;
+      }
+      // 보관함에 넣으면서 걸어 둔 동기화가 먼저 시작되게 한 박자 쉬고, 그게 끝난 뒤 한 번 더 (남은 것이 있으면 올림)
+      await new Promise((r) => setTimeout(r, 0));
+      await waitIdle(() => archiveBusy);
+      await syncArchive(true);
+      await waitIdle(() => archiveBusy);
+      ok = ok && !archivePending.size;
+    }
+    if (!ok) {
+      alert('서버에 저장하지 못했습니다.\n이 기기 보관함에는 저장됐습니다. 인터넷 연결을 확인하고 다시 눌러 주십시오.');
+      return;
+    }
+    setStatus(web ? `${where()}에 저장했습니다 ${new Date().toTimeString().slice(0, 5)}` : '보관함에 저장했습니다');
+    done = true;
+    if (label) { label.textContent = '저장됨'; setTimeout(() => { label.textContent = '저장'; }, 1200); }
+  } finally {
+    saving = false;
+    if (!done && label) label.textContent = '저장';
+  }
 }
 /* ---------- 전체 백업: 지금 학습지 + 보관함 전체 + 설정을 한 파일로 ---------- */
 const backupKey = CONFIG.storageKey + '.backup';
@@ -3214,11 +3259,9 @@ function handleAction(action, arg) {
       persist();
       render();
       break;
+    case 'save':
     case 'save-current':
-      if (saveToLibrary()) {
-        persist();
-        renderShelf();
-      }
+      saveNow();
       break;
     case 'save-file':
       saveFile();
@@ -3532,6 +3575,12 @@ document.addEventListener('submit', (e) => {
   if (e.target.id !== 'vocabAdd') return;
   e.preventDefault();
   addVocabWord(e.target);
+});
+// Ctrl+S / ⌘S: 저장 버튼과 같음 (브라우저의 「페이지 저장」 대신)
+document.addEventListener('keydown', (e) => {
+  if (e.key.toLowerCase() !== 's' || !(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.isComposing) return;
+  e.preventDefault();
+  if (!document.querySelector('dialog[open]')) saveNow();
 });
 // 받아쓰기: Ctrl+Enter 맞춰 보기 (맞춰 본 뒤에는 다음 문장)
 document.addEventListener('keydown', (e) => {

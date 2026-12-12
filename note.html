@@ -48,7 +48,6 @@
         <div class="tb-menu">
           <button class="tb-item" data-action="new">새 학습지</button>
           <button class="tb-item" data-action="vocab-new">새 단어 학습지</button>
-          <button class="tb-item" data-action="save-current">지금 학습지 보관</button>
           <button class="tb-item" data-action="pic-open">쓰기 예제 (연습용)</button>
           <button class="tb-item server-only" data-action="shares">공유한 학습지</button>
         </div>
@@ -69,6 +68,7 @@
           <button class="tb-item" data-action="print-as" data-arg="answer">PDF · 정답 포함</button>
           <button class="tb-item" data-action="print-as" data-arg="exam">PDF · 시험지 (빈칸)</button>
           <span class="tb-head">백업</span>
+          <button class="tb-item" data-action="save-file">이 학습지 파일로 받기</button>
           <button class="tb-item" data-action="save-full">전체 백업</button>
           <button class="tb-item" data-action="load-file">파일 불러오기</button>
           <span class="tb-head server-only">서버 백업</span>
@@ -102,9 +102,9 @@
         <div class="dday" id="dday"></div>
       </div>
       <blockquote class="quote no-print" id="quote"></blockquote>
-      <!-- 기사마다 붙는 버튼처럼: 이 학습지 바로 위에 저장 / 공유 (공유는 서버에서만) -->
+      <!-- 기사마다 붙는 버튼처럼: 이 학습지 바로 위에 저장(보관함 + 서버에 바로) / 공유 (공유는 서버에서만) -->
       <div class="paper-actions no-print">
-        <button class="pa-btn" data-action="save-file" title="이 학습지를 파일로 저장"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M4 20h16"/></svg><span>저장</span></button>
+        <button class="pa-btn" data-action="save" title="지금 저장 (Ctrl+S)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h11l3 3v15H5z"/><path d="M8 3v5h7V3"/><path d="M8 14h8v7H8z"/></svg><span>저장</span></button>
         <button class="pa-btn server-only" data-action="share" title="이 학습지 링크 만들기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3.2-3.2a4.5 4.5 0 0 0-6.4-6.4L12 5.6"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3.2 3.2a4.5 4.5 0 0 0 6.4 6.4l1.2-1.2"/></svg><span>공유</span></button>
       </div>
       <div class="lesson-meta" id="lessonMeta"></div>
