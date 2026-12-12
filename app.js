@@ -4464,7 +4464,8 @@ function render() {
         + (state.sentences.some((x) => has(x.zh)) ? studySentences() : '') + studyReading() + studyWriting() + memoSection()
       : studyWords() + studyReview() + studyListening() + studySentences() + studyReading() + studyWriting() + memoSection();
   if (SHARE) { $('#app').innerHTML = html; updateFooter(); return; }
-  $('#app').innerHTML = renderBackupBar() + renderDayBar() + (isReviewing() ? '' : renderSessionBar()) + renderReviewBar() + html; // 복습 중엔 복습 막대 하나만
+  $('#app').innerHTML = renderBackupBar() + renderDayBar() + (isReviewing() ? '' : renderSessionBar()) + renderReviewBar() + jumpNav(html) + html; // 복습 중엔 복습 막대 하나만
+  watchJump();
   renderShelf();
   updateFooter();
   syncPlayer();
@@ -4473,6 +4474,43 @@ function render() {
   document.querySelectorAll('.ai-only').forEach((el) => { el.hidden = !aiOn(); });
   if (undoRef !== state) checkpoint(); // 다른 학습지를 열면 되돌리기 기억을 비움
 }
+
+/* 바로 가기: 학습지 맨 위 한 줄 (단어 · 듣기 · 문장 · 독해 · 쓰기 · 정리), 내리면 도구 막대 밑에 붙어 따라옴 */
+const JUMP = [['sec-words', '단어'], ['sec-review', '지난 단어'], ['sec-listen', '듣기'], ['sec-sent', '문장'], ['sec-read', '독해'], ['sec-write', '쓰기'], ['sec-memo', '정리']];
+function jumpNav(html) {
+  if (isVocab() || isFreeLesson(state)) return '';
+  const got = JUMP.filter(([id]) => html.includes(`id="${id}"`));
+  if (got.length < 3) return '';
+  return `<nav class="jump no-print" aria-label="바로 가기">${got.map(([id, t]) => `<a href="#${id}" data-jump="${id}">${t}</a>`).join('')}</nav>`;
+}
+let jumpMark = null;
+function watchJump() {
+  const nav = document.querySelector('.jump');
+  jumpMark = null;
+  if (!nav) return;
+  const tb = document.querySelector('.toolbar');
+  const top = tb && getComputedStyle(tb).position === 'sticky' ? tb.offsetHeight : 0;
+  document.documentElement.style.setProperty('--tbh', top + 'px');
+  const links = [...nav.querySelectorAll('a')];
+  jumpMark = () => {
+    const line = top + nav.offsetHeight + 30;
+    let cur = links[0];
+    links.forEach((a) => { const el = document.getElementById(a.dataset.jump); if (el && el.getBoundingClientRect().top <= line) cur = a; });
+    if (innerHeight + scrollY >= document.documentElement.scrollHeight - 4) cur = links[links.length - 1];
+    links.forEach((a) => a.classList.toggle('on', a === cur));
+    nav.classList.toggle('stuck', nav.getBoundingClientRect().top <= top + 1);
+  };
+  jumpMark();
+}
+let jumpRaf = 0;
+addEventListener('scroll', () => { if (jumpMark && !jumpRaf) jumpRaf = requestAnimationFrame(() => { jumpRaf = 0; jumpMark?.(); }); }, { passive: true });
+addEventListener('resize', () => { if (jumpMark) watchJump(); });
+document.addEventListener('click', (e) => {
+  const a = e.target.closest?.('.jump a');
+  if (!a) return;
+  e.preventDefault();
+  document.getElementById(a.dataset.jump)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+});
 
 /* ========================= 일괄 붙여넣기 ========================= */
 const BULK = {

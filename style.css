@@ -1496,3 +1496,23 @@ body.share-mode .save-status { margin-left: auto; }
 .ai-form .f { flex: 1 1 200px; min-width: 0; }
 .ai-tts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .ai-tts .lbl { flex: 0 0 auto; }
+
+/* ---------- 바로 가기 (학습지 맨 위, 내리면 도구 막대 밑에 붙음) ---------- */
+.jump {
+  position: sticky; top: var(--tbh, 0px); z-index: 6;
+  display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  margin: 16px 0 0; padding: 8px 0;
+  background: var(--paper);
+  border-bottom: 2px solid var(--ink);
+}
+.jump::-webkit-scrollbar { display: none; }
+.jump.stuck { box-shadow: 0 6px 8px -6px rgba(0,0,0,.25); }
+.jump a {
+  flex: none; padding: 4px 11px; border-radius: 999px;
+  font-size: 13px; font-weight: 500; color: var(--ink); text-decoration: none; white-space: nowrap;
+  border: 1px solid transparent;
+}
+@media (hover: hover) { .jump a:hover { border-color: var(--ink); } }
+.jump a.on { background: var(--ink); color: var(--banana); }
+.sec { scroll-margin-top: calc(var(--tbh, 0px) + 56px); }
+@media screen { html.light .jump { border-bottom: 1px solid var(--edge); } html.light .jump a.on { background: var(--banana); color: var(--ink); } }
