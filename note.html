@@ -48,6 +48,7 @@
         <div class="tb-menu">
           <button class="tb-item" data-action="new">새 학습지</button>
           <button class="tb-item" data-action="vocab-new">새 단어 학습지</button>
+          <button class="tb-item ai-only" data-action="ai-lesson-new" hidden>새 AI 문제 학습지</button>
           <button class="tb-item" data-action="pic-open">쓰기 예제 (연습용)</button>
           <button class="tb-item server-only" data-action="shares">공유한 학습지</button>
         </div>
@@ -177,6 +178,23 @@
   <div class="key-tools">
     <span class="dict-nav" id="dictFoot"><button type="button" class="mini ghost" id="dictPrev" data-action="dict-prev">이전</button><button type="button" class="mini" id="dictNext" data-action="dict-next">다음</button></span>
     <button type="button" class="mini key-submit" data-action="dict-close">닫기</button>
+  </div>
+</dialog>
+
+<!-- 문제 만들기 (AI 도우미가 켜져 있을 때만) -->
+<button type="button" class="gen-fab no-print" id="genFab" data-action="gen-open" title="문제 만들기" aria-label="문제 만들기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19z"/><path d="M14.5 6.5l3 3"/><path d="M4 20h5"/></svg></button>
+<dialog class="key-dialog set-dialog no-print" id="genDialog" aria-labelledby="genTitle">
+  <h3 id="genTitle">문제 만들기</h3>
+  <div class="gen-bar">
+    <select class="f" id="genPart" aria-label="분야"></select>
+    <select class="f" id="genModel" aria-label="출제 모델"></select>
+    <button type="button" class="mini key-submit" id="genGo" data-action="gen-go">문제 풀기</button>
+  </div>
+  <div id="genBody"></div>
+  <div class="key-tools">
+    <button type="button" class="mini ghost" id="genSave" data-action="gen-save" hidden>학습지에 넣기</button>
+    <button type="button" class="mini" id="genWords" data-action="gen-words" hidden>단어 넣기</button>
+    <button type="button" class="mini key-submit" data-action="gen-close">닫기</button>
   </div>
 </dialog>
 

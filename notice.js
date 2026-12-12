@@ -15,6 +15,10 @@ const NOTICE_HTML = `
         <div class="notice-moved-tools"><a class="mini" href="note.html#backup">전체 백업</a><a class="mini notice-moved-go" id="noticeMovedGo" href="https://app.hsk5ji.study/">새 주소로 가기</a></div>
       </div>
       <div class="notice-news">
+        <h4>12월 13일 새로 생긴 기능</h4>
+        <ul>
+          <li><b>AI 학습 모드</b> (PHP 서버, 선택): 설정에 내 Gemini API 키를 넣으면 쓰기 첨삭·모범답안, 지문 문장 풀이, 답지 없는 문항 풀이, 문제 만들기(연필 버튼), Gemini 음성 읽어 주기가 켜집니다. 키 받는 법은 설정 → AI 도우미의 「사용법」에 있습니다.</li>
+        </ul>
         <h4>12월 12일 새로 생긴 기능</h4>
         <ul>
           <li><b>듣기 파일</b> (PHP 서버): 듣기 문항마다 mp3를 올려 두고 바로 재생합니다. 여러 개를 한 번에 올리면 파일 이름 순서대로 들어갑니다. 5초 뒤로 · 속도 조절이 됩니다.</li>

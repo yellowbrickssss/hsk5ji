@@ -189,6 +189,570 @@ if (isset($_GET['rekey'])) {
     exit;
 }
 
+// AI 도우미 (Gemini, 키를 넣은 사이트만): 글(?ai=ask)과 음성(?ai=tts). 키는 data/ai.php에만 두고 브라우저에는 보내지 않음.
+$aiFile = $dir . '/ai.php';
+$aiBase = getenv('HSK_AI_BASE') ?: 'https://generativelanguage.googleapis.com/v1beta'; // 로컬 시험용으로 바꿀 수 있음
+function aiConf($aiFile) {
+    clearstatcache(true, $aiFile);
+    $c = is_file($aiFile) ? (include $aiFile) : null;
+    return is_array($c) && is_string($c['key'] ?? null) && $c['key'] !== '' ? $c : null;
+}
+// → [HTTP 상태, 응답 배열 또는 null]
+function aiCall($url, $key, $body = null, $wait = 110) {
+    $headers = ['x-goog-api-key: ' . $key, 'Content-Type: application/json'];
+    $json = $body === null ? null : json_encode($body, JSON_UNESCAPED_UNICODE);
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers, CURLOPT_TIMEOUT => $wait, CURLOPT_CONNECTTIMEOUT => 10]);
+        if ($json !== null) { curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $json); }
+        $raw = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+    } else {
+        $ctx = stream_context_create(['http' => ['method' => $json === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers),
+            'content' => (string) $json, 'timeout' => $wait, 'ignore_errors' => true]]);
+        $raw = @file_get_contents($url, false, $ctx);
+        $status = preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0] ?? '', $m) ? (int) $m[1] : 0;
+    }
+    return [$raw === false ? 0 : $status, is_string($raw) ? json_decode($raw, true) : null];
+}
+// 이 키로 쓸 수 있는 모델: 글 모델 · 음성(tts) 모델. 새 세대가 위로, 같은 세대면 Pro가 아래로
+function aiModels($base, $key) {
+    [$st, $res] = aiCall($base . '/models?pageSize=1000', $key, null, 20);
+    if ($st !== 200 || !is_array($res['models'] ?? null)) return [$st, null];
+    $out = [];
+    $tts = [];
+    foreach ($res['models'] as $m) {
+        $id = preg_replace('#^models/#', '', (string) ($m['name'] ?? ''));
+        if (!preg_match('/^gemini-[\w.-]+$/D', $id) || !in_array('generateContent', (array) ($m['supportedGenerationMethods'] ?? []), true)) continue;
+        if (preg_match('/tts/i', $id)) { $tts[] = $id; continue; }
+        if (preg_match('/image|audio|live|embed|robotics|computer|native/i', $id)) continue;
+        $out[] = $id;
+    }
+    $sort = function ($a, $b) { return aiVer($b) <=> aiVer($a) ?: preg_match('/pro/', $a) <=> preg_match('/pro/', $b) ?: strnatcmp($b, $a); };
+    usort($tts, $sort);
+    usort($out, $sort);
+    return [200, array_values(array_unique($out)), array_values(array_unique($tts))];
+}
+// 처음 고를 글 모델: 새 세대부터 실제로 짧게 불러 보아 처음 답한 것 (미리보기·lite·Pro는 뒤로: 느리고 비쌈)
+function aiVer($m) { return preg_match('/^gemini-(\d+(?:\.\d+)?)/', $m, $x) ? (float) $x[1] : 0; }
+function aiPickModel($base, $key, $models) {
+    $order = $models;
+    usort($order, function ($a, $b) {
+        $pa = preg_match('/preview|exp|lite|pro/', $a); $pb = preg_match('/preview|exp|lite|pro/', $b);
+        return aiVer($b) <=> aiVer($a) ?: $pa <=> $pb ?: strnatcmp($b, $a);
+    });
+    foreach (array_slice($order, 0, 6) as $m) {
+        [$st] = aiCall($base . '/models/' . rawurlencode($m) . ':generateContent', $key,
+            ['contents' => [['role' => 'user', 'parts' => [['text' => 'Reply with OK.']]]]], 25);
+        if ($st === 200) return $m;
+    }
+    return $order[0] ?? '';
+}
+// 경량 모델 2개: 이름에 lite가 든 것 (새 세대부터), 모자라면 Pro 아닌 flash
+function aiLite($models) {
+    $lite = array_values(array_filter($models, function ($m) { return preg_match('/lite/i', $m); }));
+    $flash = array_values(array_filter($models, function ($m) { return preg_match('/flash/i', $m) && !preg_match('/lite|pro/i', $m); }));
+    return array_slice(array_merge($lite, $flash), 0, 2);
+}
+// 자동: 값싼 것부터 — lite → flash → 그 밖 → Pro(유료, 마지막). 같은 무리 안에서는 새 세대부터.
+function aiAuto($models) {
+    $rank = function ($m) { return preg_match('/lite/i', $m) ? 0 : (preg_match('/pro/i', $m) ? 3 : (preg_match('/flash/i', $m) ? 1 : 2)); };
+    $out = array_values($models);
+    usort($out, function ($a, $b) use ($rank) { return $rank($a) <=> $rank($b) ?: aiVer($b) <=> aiVer($a) ?: strnatcmp($b, $a); });
+    return array_slice($out, 0, 5);
+}
+function aiSave($aiFile, $dir, $conf) {
+    $php = "<?php\n// AI 도우미(Gemini) API 키. 앱 설정에서 바꾸거나 지웁니다. 저장소에 올리지 않습니다.\nreturn " . var_export($conf, true) . ";\n";
+    $tmp = @tempnam($dir, '.ai-');
+    if ($tmp === false || @file_put_contents($tmp, $php) !== strlen($php) || !@rename($tmp, $aiFile)) {
+        if ($tmp !== false) @unlink($tmp);
+        failRequest(500, 'Cannot save AI settings');
+    }
+    if (function_exists('opcache_invalidate')) @opcache_invalidate($aiFile, true);
+}
+function aiStatus($c) {
+    return ['set' => !!$c, 'model' => $c['model'] ?? '', 'models' => $c['models'] ?? [], 'hint' => $c ? substr($c['key'], -4) : '',
+        'tts' => $c['tts'] ?? '', 'ttsModels' => $c['ttsModels'] ?? [], 'voice' => $c['voice'] ?? 'Kore', 'lite' => $c ? aiLite($c['models'] ?? []) : []];
+}
+function pcmWav($pcm, $rate) {
+    return 'RIFF' . pack('V', 36 + strlen($pcm)) . 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, $rate, $rate * 2, 2, 16) . 'data' . pack('V', strlen($pcm)) . $pcm;
+}
+function wavPcm($wav) {
+    $rate = strlen($wav) >= 28 ? unpack('V', substr($wav, 24, 4))[1] : 24000;
+    $at = strpos($wav, 'data', 12);
+    return [$at === false ? '' : substr($wav, $at + 8), $rate ?: 24000];
+}
+// 음성 받기 기록 (최근 30개): 실패 알림에 함께 보여 줌
+function ttsLog($dir, $e) {
+    $f = $dir . '/tts-log.json';
+    $all = json_decode((string) @file_get_contents($f), true);
+    $all = is_array($all) ? array_slice($all, -29) : [];
+    $all[] = ['t' => time()] + $e;
+    @file_put_contents($f, json_encode($all, JSON_UNESCAPED_UNICODE), LOCK_EX);
+}
+// 줄 앞 「@목소리@」: 듣기 대화의 남·여 목소리
+function aiLineVoice($l, $default) {
+    return preg_match('/^@([A-Za-z]{2,20})@(.*)$/su', $l, $m) ? [$m[1], $m[2]] : [$default, $l];
+}
+// 여러 줄을 이어 읽은 소리를 줄마다 나눔. 먼저 문장(。！？)마다 잘라 줄별로 다시 붙이고(문장 사이 0.4초),
+// 안 맞으면 줄 경계만 찾아 자름 (자를 곳이 적어 더 잘 맞음). 둘 다 안 되면 null.
+function pcmLines($pcm, $rate, $lines) {
+    $pieces = [];
+    $pc = [];
+    foreach ($lines as $l) {
+        $t = aiLineVoice($l, '')[1];
+        $ss = preg_split('/(?<=[。！？!?])(?=.)/su', $t, -1, PREG_SPLIT_NO_EMPTY) ?: [$t];
+        $pc[] = count($ss);
+        foreach ($ss as $x) $pieces[] = max(1, function_exists('mb_strlen') ? mb_strlen($x, 'UTF-8') : strlen($x) / 3);
+    }
+    $parts = pcmSplit($pcm, $rate, $pieces);
+    if (!$parts) {
+        $w = [];
+        foreach ($pc as $c) $w[] = array_sum(array_splice($pieces, 0, $c));
+        return pcmSplit($pcm, $rate, $w);
+    }
+    $out = [];
+    $at = 0;
+    foreach ($pc as $c) { $out[] = implode(str_repeat("\0\0", (int) ($rate * 0.4)), array_slice($parts, $at, $c)); $at += $c; }
+    return $out;
+}
+// 소리를 글자 수($w) 비율대로 나눔: 0.12초 넘는 쉼 가운데 길고 글자 비율로 본 자리에 가까운 곳을 고름(DP).
+// 나눈 조각 길이가 글자 수와 너무 안 맞으면 null.
+function pcmSplit($pcm, $rate, $w) {
+    $n = count($w);
+    $win = (int) ($rate / 100); // 10ms
+    $frames = [];
+    $peak = 0;
+    $bytes = strlen($pcm);
+    for ($o = 0; $o + $win * 2 <= $bytes; $o += $win * 2) {
+        $e = 0;
+        foreach (unpack('s*', substr($pcm, $o, $win * 2)) as $v) $e += $v * $v;
+        $r = sqrt($e / $win) / 32768;
+        $frames[] = $r;
+        if ($r > $peak) $peak = $r;
+    }
+    if ($n < 2) return [$pcm];
+    $quiet = max(0.003, $peak * 0.03);
+    $gaps = [];
+    $st = -1;
+    $first = -1;
+    $last = 0;
+    foreach ($frames as $k => $v) {
+        if ($v < $quiet) { if ($st < 0) $st = $k; }
+        else { if ($first < 0) $first = $k; $last = $k; if ($st > 0 && $k - $st >= 12) $gaps[] = [$st, $k]; $st = -1; }
+    }
+    $G = count($gaps);
+    if ($G < $n - 1 || $first < 0) return null;
+    $tot = array_sum($w);
+    $span = max(1, $last - $first);
+    $want = [];
+    $cum = 0;
+    for ($j = 0; $j < $n - 1; $j++) { $cum += $w[$j]; $want[] = $first + $span * $cum / $tot; }
+    // 점수 = 쉼 길이 - 0.5 × 기대 자리와의 거리 (10ms 단위)
+    $sc = function ($j, $g) use ($gaps, $want) { return ($gaps[$g][1] - $gaps[$g][0]) - 0.5 * abs(($gaps[$g][0] + $gaps[$g][1]) / 2 - $want[$j]); };
+    $best = [];
+    $from = [];
+    for ($g = 0; $g < $G; $g++) $best[0][$g] = $sc(0, $g);
+    for ($j = 1; $j < $n - 1; $j++) {
+        $runMax = -INF; $runAt = -1;
+        for ($g = 0; $g < $G; $g++) {
+            if ($g > 0 && $best[$j - 1][$g - 1] > $runMax) { $runMax = $best[$j - 1][$g - 1]; $runAt = $g - 1; }
+            $best[$j][$g] = $runAt < 0 ? -INF : $runMax + $sc($j, $g);
+            $from[$j][$g] = $runAt;
+        }
+    }
+    $g = array_keys($best[$n - 2], max($best[$n - 2]))[0];
+    if ($best[$n - 2][$g] === -INF) return null;
+    $pick = [];
+    for ($j = $n - 2; $j >= 0; $j--) { $pick[$j] = $gaps[$g]; if ($j > 0) $g = $from[$j][$g]; }
+    ksort($pick);
+    $edges = array_merge([[$first, $first]], $pick, [[$last + 1, $last + 1]]);
+    $rates = [];
+    for ($j = 0; $j < $n; $j++) $rates[] = max(1, $edges[$j + 1][0] - $edges[$j][1]) / $w[$j];
+    $sorted = $rates; sort($sorted); $med = $sorted[intdiv($n, 2)];
+    foreach ($rates as $k => $r) if ($w[$k] >= 2 && ($r < $med * 0.35 || $r > $med * 2.8)) return null;
+    $out = [];
+    $from0 = 0;
+    foreach ($pick as $gp) {
+        $out[] = substr($pcm, $from0 * $win * 2, (min(count($frames), $gp[0] + 8) - $from0) * $win * 2);
+        $from0 = max(0, $gp[1] - 5);
+    }
+    $out[] = substr($pcm, $from0 * $win * 2);
+    return $out;
+}
+if (isset($_GET['ai'])) {
+    $phpLimit0 = (int) ini_get('max_execution_time');
+    $what = (string) $_GET['ai'];
+    $conf = aiConf($aiFile);
+    if ($what === 'log' && $method === 'GET') {
+        echo json_encode(['log' => json_decode((string) @file_get_contents($dir . '/tts-log.json'), true) ?: []], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($what === 'status' && $method === 'GET') {
+        echo json_encode(aiStatus($conf), JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($method !== 'POST') failRequest(405, 'Method not allowed');
+    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    if ($type !== 'application/json') failRequest(415, 'Expected application/json');
+    $body = json_decode((string) file_get_contents('php://input', false, null, 0, $what === 'tts-save' ? 16 * 1024 * 1024 : 64 * 1024));
+    if (!is_object($body)) failRequest(400, 'Invalid JSON');
+
+    if ($what === 'config') {
+        if (!empty($body->remove)) {
+            @unlink($aiFile);
+            echo json_encode(aiStatus(null));
+            exit;
+        }
+        $key = is_string($body->key ?? null) ? trim($body->key) : '';
+        if ($key === '' && !$conf) failRequest(400, 'No key');
+        if ($key !== '' && !preg_match('/^[\w.-]{20,200}$/D', $key)) failRequest(400, 'Invalid key');
+        $use = $key !== '' ? $key : $conf['key'];
+        // 새 키면 모델 목록을 받아 보며 키가 맞는지도 확인
+        $models = $conf['models'] ?? [];
+        $ttsModels = $conf['ttsModels'] ?? [];
+        if ($key !== '' || !$models || !isset($conf['ttsModels'])) {
+            [$st, $list, $ttsList] = aiModels($aiBase, $use);
+            if ($list === null) { http_response_code($st === 400 || $st === 401 || $st === 403 ? 422 : 502); echo json_encode(['error' => 'Key check failed', 'gemini' => $st]); exit; }
+            $models = $list;
+            $ttsModels = $ttsList;
+        }
+        $model = is_string($body->model ?? null) ? trim($body->model) : ($conf['model'] ?? '');
+        if (!in_array($model, $models, true)) $model = aiPickModel($aiBase, $use, $models);
+        // 읽어 주기: '' = 기기 음성, 모델 이름 = Gemini 음성 (켤 때 고른 게 없으면 목록 맨 위)
+        $tts = is_string($body->tts ?? null) ? trim($body->tts) : ($conf['tts'] ?? '');
+        if ($tts !== '' && !in_array($tts, $ttsModels, true)) $tts = $ttsModels[0] ?? '';
+        $voice = is_string($body->voice ?? null) && preg_match('/^[A-Za-z]{2,20}$/D', $body->voice) ? $body->voice : ($conf['voice'] ?? 'Kore');
+        $next = ['key' => $use, 'model' => $model, 'models' => $models, 'tts' => $tts, 'ttsModels' => $ttsModels, 'voice' => $voice];
+        aiSave($aiFile, $dir, $next);
+        echo json_encode(aiStatus($next), JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+
+    // 횟수 제한 (글·음성 따로)
+    $aiLimit = function ($file, $perDay, $per10) use ($dir) {
+        $fh = @fopen($dir . '/' . $file, 'c+');
+        if (!$fh) return;
+        flock($fh, LOCK_EX);
+        $u = json_decode((string) stream_get_contents($fh), true);
+        $day = (new DateTimeImmutable('now', new DateTimeZone('Asia/Seoul')))->format('Y-m-d');
+        if (!is_array($u) || ($u['day'] ?? '') !== $day) $u = ['day' => $day, 'n' => 0, 'recent' => []];
+        $now = time();
+        $u['recent'] = array_values(array_filter((array) ($u['recent'] ?? []), function ($t) use ($now) { return is_int($t) && $t > $now - 600; }));
+        $over = $u['n'] >= $perDay ? 'day' : (count($u['recent']) >= $per10 ? 'burst' : '');
+        if (!$over) { $u['n']++; $u['recent'][] = $now; }
+        ftruncate($fh, 0);
+        rewind($fh);
+        fwrite($fh, json_encode($u));
+        flock($fh, LOCK_UN);
+        fclose($fh);
+        if ($over) failRequest(429, $over === 'day' ? 'Daily limit' : 'Too many requests');
+    };
+    // 음성 파일: data/tts/l_<sha1(모델|목소리|글)>.mp3 (막 받은 것은 .wav, 앱이 mp3로 바꿔 ?ai=tts-save로 다시 올림)
+    // 설정에서 음성 모델을 바꿔도 다른 모델로 받아 둔 소리를 그대로 씀.
+    $ttsDir = $dir . '/tts';
+    $dv = $conf['voice'] ?? 'Kore';
+    $ttsBase = function ($l, $m) use ($ttsDir, $dv) { [$v, $t] = aiLineVoice($l, $dv); return $ttsDir . '/l_' . sha1($m . '|' . $v . '|' . $t); };
+    $ttsFile = function ($l) use ($conf, $ttsBase) {
+        foreach (array_unique(array_merge([$conf['tts']], (array) ($conf['ttsModels'] ?? []))) as $m) {
+            $b = $ttsBase($l, $m);
+            foreach (['mp3', 'wav'] as $x) { clearstatcache(true, "$b.$x"); if (is_file("$b.$x")) return "$b.$x"; }
+        }
+        return '';
+    };
+    $ttsLines = function ($v) { return array_values(array_filter(array_map(function ($l) { return is_string($l) ? trim($l) : ''; }, (array) $v), 'strlen')); };
+    if (in_array($what, ['tts', 'tts-save', 'tts-clear'], true) && (!$conf || ($conf['tts'] ?? '') === '')) failRequest(409, 'TTS not configured');
+    if ($what === 'tts-clear') {
+        // {lines}: 그 줄 소리만 · 없으면 모두
+        $n = 0;
+        if (is_array($body->lines ?? null)) {
+            foreach ($ttsLines($body->lines) as $l) while (($f = $ttsFile($l)) !== '' && @unlink($f)) $n++;
+        } else {
+            foreach (array_merge(glob($ttsDir . '/*.mp3') ?: [], glob($ttsDir . '/*.wav') ?: []) as $f) if (@unlink($f)) $n++;
+            @unlink($ttsDir . '/one.json');
+        }
+        echo json_encode(['removed' => $n]);
+        exit;
+    }
+    if ($what === 'tts-save') {
+        // {items: [{line, d(base64 mp3)}]}: 서버에 wav로 있는 줄만 mp3로 바꿈
+        if (!is_array($body->items ?? null)) failRequest(400, 'Bad request');
+        $n = 0;
+        foreach ($body->items as $it) {
+            $l = is_string($it->line ?? null) ? trim($it->line) : '';
+            $mp3 = is_string($it->d ?? null) ? base64_decode($it->d, true) : false;
+            if ($l === '' || !$mp3 || strlen($mp3) < 100 || !(substr($mp3, 0, 3) === 'ID3' || (ord($mp3[0]) === 0xFF && (ord($mp3[1]) & 0xE0) === 0xE0))) continue;
+            $f = $ttsFile($l);
+            if (substr($f, -4) !== '.wav') continue;
+            $b = substr($f, 0, -4);
+            if (@file_put_contents("$b.mp3.tmp", $mp3) === strlen($mp3) && @rename("$b.mp3.tmp", "$b.mp3")) { @unlink($f); $n++; }
+            else @unlink("$b.mp3.tmp");
+        }
+        echo json_encode(['saved' => $n]);
+        exit;
+    }
+    if ($what === 'tts') {
+        // {lines: [...]}: 없는 줄은 한 묶음(500자, 한 목소리)씩 받아 202 {more}로 남은 수를 알리고, 다 있으면 줄마다 파일을 보냄.
+        //  cachedOnly면 새로 받지 않음(없으면 404).
+        $len = function ($t) { return function_exists('mb_strlen') ? mb_strlen($t, 'UTF-8') : strlen($t); };
+        $lines = $ttsLines($body->lines ?? null);
+        if (!$lines || count($lines) > 300) failRequest(400, 'Lines empty or too many');
+        foreach ($lines as $l) if ($len($l) > 1500) failRequest(400, 'Line too long');
+        $missing = function () use ($lines, $ttsFile) { return array_values(array_unique(array_filter($lines, function ($l) use ($ttsFile) { return $ttsFile($l) === ''; }))); };
+        $need = $missing();
+        if ($need && !empty($body->cachedOnly)) failRequest(404, 'Not cached');
+        if ($need) {
+            // 호스팅이 연결을 먼저 끊어도 끝까지 만들어 저장함. 그동안 온 요청에는 기다리라고 답함 (busy.json, 모델을 부를 때마다 새로 적음).
+            $busyFile = $ttsDir . '/busy.json';
+            clearstatcache(true, $busyFile);
+            if ((is_file($busyFile) ? (int) @file_get_contents($busyFile) : 0) > time() - 330) { http_response_code(202); echo json_encode(['more' => count($need), 'busy' => 1]); exit; }
+            if (!is_dir($ttsDir)) @mkdir($ttsDir, 0750);
+            $busy = function () use ($busyFile) { @file_put_contents($busyFile, (string) time()); };
+            $busy();
+            register_shutdown_function(function () use ($busyFile) { @unlink($busyFile); });
+            ignore_user_abort(true);
+            @set_time_limit(900);
+            // 여러 줄을 한 요청으로 (음성 모델은 하루 요청 수가 적음). 잘라지지 않은 줄은 one.json에 적어 다음부터 하나씩.
+            $oneFile = $ttsDir . '/one.json';
+            $one = (array) (json_decode((string) @file_get_contents($oneFile), true) ?: []);
+            $chunk = [];
+            $size = 0;
+            $cv = aiLineVoice($need[0], $dv)[0];
+            foreach ($need as $l) {
+                if (aiLineVoice($l, $dv)[0] !== $cv) continue;
+                if ($chunk && ($size + $len($l) > 500 || isset($one[sha1($l)]))) break;
+                $chunk[] = $l;
+                $size += $len($l) + 1;
+                if (isset($one[sha1($l)])) break;
+            }
+            $text = implode("\n", array_map(function ($l) use ($dv) { return aiLineVoice($l, $dv)[1]; }, $chunk));
+            // 듣기 대화의 「男：」 같은 표시는 읽지 않음
+            $text = trim(preg_replace('/\s*(?<![\p{Han}A-Za-z])(?:男[一二12]?|女[一二12]?|问|答|旁白|[AB甲乙])\s*[:：]\s*/u', "\n", $text));
+            $aiLimit('tts-usage.json', 3000, 300);
+            $t0 = microtime(true);
+            ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
+            register_shutdown_function(function () use ($dir, $t0) {
+                $e = error_get_last();
+                if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true))
+                    ttsLog($dir, ['s' => 'fatal', 'sec' => round(microtime(true) - $t0), 'm' => substr($e['message'], 0, 160)]);
+            });
+            // 하루 한도(429 PerDay)에 걸린 모델은 1시간 건너뛰고 다음 음성 모델로 (Flash 먼저, Pro는 마지막).
+            //  1분 한도면 30초 쉬고 같은 모델로 한 번 더. 소리는 고른 모델 이름으로 저장.
+            $outFile = $dir . '/tts-429.json';
+            $out = (array) (json_decode((string) @file_get_contents($outFile), true) ?: []);
+            $all = (array) ($conf['ttsModels'] ?? []);
+            $isPro = function ($m) { return preg_match('/pro/i', $m); };
+            $models = array_values(array_unique(array_merge([$conf['tts']], array_filter($all, function ($m) use ($isPro) { return !$isPro($m); }), array_filter($all, $isPro))));
+            $try = array_values(array_filter($models, function ($m) use ($out) { return ($out[$m] ?? 0) < time() - 3600; })) ?: [$conf['tts']];
+            $pcm = null;
+            $fail = null;
+            $waited = false;
+            for ($k = 0; $k < count($try) && $k < 4; $k++) {
+                $m = $try[$k];
+                $busy();
+                [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($m) . ':generateContent', $conf['key'], [
+                    'contents' => [['role' => 'user', 'parts' => [['text' => $text]]]],
+                    'generationConfig' => ['responseModalities' => ['AUDIO'], 'speechConfig' => ['voiceConfig' => ['prebuiltVoiceConfig' => ['voiceName' => $cv]]]],
+                ], 300);
+                ttsLog($dir, ['s' => 'done', 'g' => $st, 'm' => $m, 'sec' => round(microtime(true) - $t0, 1)]);
+                $part = null;
+                foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (isset($p['inlineData']['data'])) { $part = $p['inlineData']; break; }
+                if ($st === 200 && $part) {
+                    $raw = base64_decode($part['data']);
+                    $mime = (string) ($part['mimeType'] ?? '');
+                    [$pcm, $rate] = stripos($mime, 'wav') !== false ? wavPcm($raw) : [$raw, preg_match('/rate=(\d+)/', $mime, $mm) ? (int) $mm[1] : 24000];
+                    break;
+                }
+                $fail = ['error' => 'Gemini error', 'gemini' => $st === 200 ? 500 : $st, 'detail' => substr(is_array($res) ? (string) ($res['error']['message'] ?? '') : '', 0, 300)];
+                if ($st !== 429) break;
+                if (!preg_match('/per_?day|PerDay|daily/i', json_encode($res['error'] ?? ''))) {
+                    if (!$waited) { $waited = true; sleep(30); $k--; continue; }
+                } else {
+                    $out[$m] = time();
+                    @file_put_contents($outFile, json_encode($out));
+                }
+            }
+            if ($pcm === null) { echo json_encode(($fail ?: ['error' => 'Gemini error', 'gemini' => 0]) + ['aiFail' => 1], JSON_UNESCAPED_UNICODE); exit; }
+            $put = function ($path, $wav) use ($ttsDir) {
+                $tmp = @tempnam($ttsDir, '.tts-');
+                if ($tmp !== false && @file_put_contents($tmp, $wav) === strlen($wav)) @rename($tmp, $path);
+                elseif ($tmp !== false) @unlink($tmp);
+            };
+            $parts = count($chunk) === 1 ? [$pcm] : pcmLines($pcm, $rate, $chunk);
+            if ($parts) foreach ($parts as $j => $seg) $put($ttsBase($chunk[$j], $conf['tts']) . '.wav', pcmWav($seg, $rate));
+            else {
+                foreach ($chunk as $l) $one[sha1($l)] = 1;
+                @file_put_contents($oneFile, json_encode($one));
+                ttsLog($dir, ['s' => 'split', 'n' => count($chunk)]);
+            }
+            $left = count($missing());
+            if ($left) { http_response_code(202); echo json_encode(['more' => $left]); exit; }
+        }
+        $items = [];
+        foreach ($lines as $l) {
+            $f = $ttsFile($l);
+            $items[] = ['t' => substr($f, -3), 'd' => base64_encode((string) @file_get_contents($f))];
+        }
+        echo json_encode(['items' => $items]);
+        exit;
+    }
+    if ($what !== 'ask') failRequest(404, 'Unknown');
+    if (!$conf || ($conf['model'] ?? '') === '') failRequest(409, 'AI not configured');
+    $str = function ($v, $max) {
+        $s = is_string($v) ? trim($v) : '';
+        return function_exists('mb_substr') ? mb_substr($s, 0, $max, 'UTF-8') : substr($s, 0, $max);
+    };
+    $task = (string) ($body->task ?? '');
+    $S = function ($props, $req = null) { return ['type' => 'OBJECT', 'properties' => $props, 'required' => $req ?? array_keys($props)]; };
+    $T = ['type' => 'STRING'];
+    $A = function ($item) { return ['type' => 'ARRAY', 'items' => $item]; };
+    if ($task === 'write') {
+        $mine = $str($body->mine ?? '', 3000);
+        if ($mine === '') failRequest(400, 'Nothing written');
+        $system = "너는 한국인 학습자의 HSK 5급(HSK 3.0) 쓰기를 봐 주는 중국어 선생님이다. 설명은 한국어로, 중국어는 간체로 쓴다.\n"
+            . "학습자가 쓴 글의 뜻과 흐름은 살리고, 틀린 곳만 고친다. 학습자 수준에서 외워 쓸 수 있는 표현을 고른다. 짧고 분명하게 쓴다.";
+        $user = "[문제 유형] " . $str($body->kind ?? '', 100) . "\n[분량] " . ((int) ($body->target ?? 0) ?: '제한 없음') . "자 이상\n"
+            . "[문제] " . $str($body->prompt ?? '', 2000) . "\n[제시어] " . ($str($body->hints ?? '', 500) ?: '없음') . "\n\n[학습자 글]\n" . $mine . "\n\n"
+            . "corrected: 고친 글 전체 (틀린 곳만 고침). fixes: 고친 곳마다 원래 부분(from)·고친 부분(to)·이유(why, 한국어 한 문장). 틀린 곳이 없으면 빈 배열.\n"
+            . "better: 더 자연스럽거나 점수에 도움이 되는 표현 2~4개 (zh 중국어 문장, ko 한국어 뜻·쓰임 한 줄).\n"
+            . "comment: 총평 2~3문장 (한국어). 분량·제시어 사용·문제 조건을 지켰는지도 짧게.";
+        $schema = $S(['corrected' => $T, 'fixes' => $A($S(['from' => $T, 'to' => $T, 'why' => $T])), 'better' => $A($S(['zh' => $T, 'ko' => $T])), 'comment' => $T]);
+    } elseif ($task === 'read') {
+        $passage = $str($body->passage ?? '', 6000);
+        if ($passage === '') failRequest(400, 'No passage');
+        $system = "너는 한국인 학습자에게 HSK 5급 독해 지문을 한 문장씩 풀어 주는 중국어 선생님이다. 설명은 한국어로, 중국어는 간체로 쓴다. 짧고 분명하게 쓴다.";
+        $user = ($str($body->title ?? '', 200) !== '' ? "[제목] " . $str($body->title ?? '', 200) . "\n" : '') . "[지문]\n" . $passage . "\n\n"
+            . "sentences: 지문을 문장 단위로 나누어 순서대로 빠짐없이. 각 문장마다 zh(원문 그대로), ko(자연스러운 한국어 해석), "
+            . "structure(문장 뼈대·문법 포인트를 한국어로 한두 줄. 쉬운 문장은 짧게), words(5급 수준에서 어려울 단어·표현 0~4개: w 중국어, py 성조 부호 병음, ko 뜻).\n"
+            . "gist: 지문 전체 요지 한두 문장 (한국어).";
+        $schema = $S(['sentences' => $A($S(['zh' => $T, 'ko' => $T, 'structure' => $T, 'words' => $A($S(['w' => $T, 'py' => $T, 'ko' => $T]))])), 'gist' => $T]);
+    } elseif ($task === 'solve') {
+        // 답지 없는 독해·듣기 문항 풀이: 정답 + 근거 + 해설 + 오답 이유
+        $ox = ($body->type ?? '') === 'ox';
+        $ctx = $str($body->ctx ?? '', 6000);
+        $q = $str($body->question ?? '', 1000);
+        $opts = array_values(array_map(function ($o) use ($str) { return $str($o, 300); }, array_slice((array) ($body->options ?? []), 0, 4)));
+        if ($q === '' && $ctx === '') failRequest(400, 'No question');
+        $optText = $ox ? "O (맞다) / X (틀리다)" : implode("\n", array_filter(array_map(function ($o, $k) { return $o === '' ? '' : 'ABCD'[$k] . '. ' . $o; }, $opts, array_keys($opts))));
+        $system = "너는 한국인 학습자에게 HSK 5급(HSK 3.0) 문제를 풀어 주는 중국어 선생님이다. 설명은 한국어로, 중국어는 간체로 쓴다. 짧고 분명하게 쓴다. "
+            . "지문·대본에 근거해서만 답을 고르고, 근거가 약하면 그렇다고 말한다.";
+        $user = "[" . ($str($body->ctxKind ?? '', 20) ?: '지문') . "]\n" . ($ctx ?: '(없음)') . "\n\n[문제] " . ($q ?: '(지문을 보고 맞는 것 고르기)') . "\n[보기]\n" . $optText . "\n\n"
+            . "answer: 정답 기호 하나 (" . ($ox ? 'O 또는 X' : 'A·B·C·D 중 하나') . "). evidence: 정답 근거가 되는 지문·대본 속 중국어 문장 그대로 (없으면 빈 문자열). "
+            . "explain: 왜 정답인지 한국어 두세 문장. wrong: 정답이 아닌 보기마다 opt(기호)·why(틀린 이유 한국어 한 문장). OX면 빈 배열. sure: 확신 정도 high·mid·low.";
+        $schema = $S(['answer' => ['type' => 'STRING', 'enum' => $ox ? ['O', 'X'] : ['A', 'B', 'C', 'D']], 'evidence' => $T, 'explain' => $T,
+            'wrong' => $A($S(['opt' => $T, 'why' => $T])), 'sure' => ['type' => 'STRING', 'enum' => ['high', 'mid', 'low']]]);
+    } elseif ($task === 'model') {
+        // 쓰기 모범답안 만들기
+        $target = (int) ($body->target ?? 0);
+        $system = "너는 한국인 학습자를 위해 HSK 5급(HSK 3.0) 쓰기 모범답안을 쓰는 중국어 선생님이다. 중국어는 간체, 설명은 한국어로 쓴다. "
+            . "5급 학습자가 외워 쓸 수 있는 자연스러운 문장으로, 문제 조건(분량·제시어)을 꼭 지킨다.";
+        $user = "[문제 유형] " . $str($body->kind ?? '', 100) . "\n[분량] " . ($target ?: '제한 없음') . "자 이상\n[문제] " . $str($body->prompt ?? '', 2000)
+            . "\n[제시어] " . ($str($body->hints ?? '', 500) ?: '없음') . "\n\n"
+            . "answer: 모범답안 중국어 글 (" . ($target ? ($target . '~' . ($target + 40) . '자') : '알맞은 분량') . ", 제시어가 있으면 모두 사용, 문단은 줄바꿈). "
+            . "ko: 한국어 해석. points: 외워 둘 만한 표현·구조 2~4개 (zh 중국어, ko 한국어 뜻·쓰임 한 줄).";
+        $schema = $S(['answer' => $T, 'ko' => $T, 'points' => $A($S(['zh' => $T, 'ko' => $T]))]);
+    } elseif ($task === 'gen') {
+        // 문제 만들기 (연필 버튼): 분야마다 새 문제 하나
+        $part = (string) ($body->part ?? '');
+        $avoid = implode(', ', array_filter(array_map(function ($t) use ($str) { return $str($t, 20); }, array_slice((array) ($body->avoid ?? []), 0, 20))));
+        $system = "너는 HSK 5급(HSK 3.0) 모의 문제를 새로 만드는 출제자다. 실제 시험과 같은 형식·난이도로, 5급 어휘 범위의 자연스러운 중국어(간체)로 쓴다. "
+            . "기출 문제를 그대로 옮기지 않는다. 해석·해설은 한국어로 짧고 분명하게 쓴다.";
+        $user = "[주제 분야] " . ($str($body->theme ?? '', 40) ?: '자유') . "\n" . ($avoid !== '' ? "[최근 주제 (겹치지 않게)] $avoid\n" : '')
+            . "[번호] " . (int) ($body->seed ?? 0) . "\n\n";
+        // 오답 변주: 학습자가 틀린 문제를 주고, 같은 유형·같은 함정을 다른 상황으로
+        if (is_object($body->base ?? null)) {
+            $b = $body->base;
+            $bo = implode(' / ', array_map(function ($o) use ($str) { return $str($o, 100); }, array_slice((array) ($b->options ?? []), 0, 4)));
+            $user .= "[학습자가 틀린 문제]\n" . ($str($b->script ?? '', 1500) !== '' ? "대본: " . $str($b->script, 1500) . "\n" : '')
+                . ($str($b->passage ?? '', 1500) !== '' ? "지문: " . $str($b->passage, 1500) . "\n" : '')
+                . ($str($b->question ?? '', 300) !== '' ? "문제: " . $str($b->question, 300) . "\n" : '') . ($bo !== '' ? "보기: $bo\n" : '')
+                . ($str($b->answer ?? '', 4) !== '' ? "정답: " . $str($b->answer, 4) . "\n" : '')
+                . ($str($b->prompt ?? '', 600) !== '' ? "쓰기 문제: " . $str($b->prompt, 600) . "\n" : '') . ($str($b->hints ?? '', 200) !== '' ? "제시어: " . $str($b->hints, 200) . "\n" : '')
+                . "→ 이 문제의 변주를 만든다. 같은 유형·같은 함정(헷갈리기 쉬운 포인트·어휘·문법)을 다루되, 상황·주제·문장은 바꾼다. 원래 대본·지문·문장을 그대로 쓰지 않는다."
+                . " explain에는 원래 문제에서 헷갈린 포인트가 무엇인지도 한 문장 넣는다.\n\n";
+        }
+        $Q = $S(['q' => $T, 'options' => $A($T), 'answer' => ['type' => 'STRING', 'enum' => ['A', 'B', 'C', 'D']], 'explain' => $T]);
+        $topic = "topic: 이 문제의 주제 (한국어 2~6자).";
+        $seg = function ($f) { return " seg: $f 글을 낱말마다 | 로 나눈 것 (글자·문장부호는 그대로, 예: 我|昨天|去|图书馆|借|书|。)."; };
+        if ($part === 'listen') {
+            $talk = ($body->form ?? '') !== 'mono';
+            $user .= "듣기 문제 1개.\n"
+                . ($talk ? "script: 남녀 대화. 줄마다 「男：」 또는 「女：」로 시작, 2~4번 주고받음 (모두 60~140자).\n"
+                    : "script: 한 사람이 말하는 단문 (뉴스·안내·이야기·강연 등, 100~180자). 말하는 사람 표시 없이.\n")
+                . "question: 질문 중국어 한 문장 (예: 男的是什么意思？/ 这段话主要谈的是什么？). options: 보기 4개 (중국어, 짧게, 기호 없이). answer: 정답 기호. "
+                . "explain: 한국어 해설 두세 문장 (대본 속 근거 포함). type: detail(세부)·main(요지)·intent(의도)·inference(추론) 중 하나. cue: 상황 한국어 한 줄. $topic" . $seg('script');
+            $schema = $S(['script' => $T, 'question' => $T, 'options' => $A($T), 'answer' => ['type' => 'STRING', 'enum' => ['A', 'B', 'C', 'D']], 'explain' => $T,
+                'type' => ['type' => 'STRING', 'enum' => ['detail', 'main', 'intent', 'inference']], 'cue' => $T, 'topic' => $T, 'seg' => $T]);
+        } elseif ($part === 'read') {
+            $user .= "독해 문제: 지문 1개 + 문제 3개.\ntitle: 중국어 제목. passage: 지문 250~400자 (설명문·이야기·논설 중 하나, 문단은 줄바꿈). translation: 한국어 해석.\n"
+                . "questions: 문제 3개. q 중국어 질문, options 보기 4개 (기호 없이), answer 정답 기호, explain 한국어 해설 한두 문장 (근거 문장 포함). $topic" . $seg('passage');
+            $schema = $S(['title' => $T, 'passage' => $T, 'translation' => $T, 'questions' => $A($Q), 'topic' => $T, 'seg' => $T]);
+        } elseif ($part === 'write100') {
+            $user .= "쓰기 100자 (그림 보고 쓰기). 실제 시험은 그림 4장이지만, 그림 대신 장면 4개를 한국어로 설명한다.\n"
+                . "scenes: 이야기 순서대로 장면 4개 (한국어 한 문장씩). hints: 쓸 만한 중국어 낱말 5개 (쉼표로 구분). answer: 모범답안 100~130자. $topic" . $seg('answer');
+            $schema = $S(['scenes' => $A($T), 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T]);
+        } elseif ($part === 'write200') {
+            $user .= "쓰기 200자 (주제 제시형).\nprompt: 주제를 주는 중국어 문제 문장 (예: 请以“……”为题，写一篇短文。). ko: 문제의 한국어 뜻. "
+                . "hints: 써 볼 만한 중국어 표현 4~5개 (쉼표로 구분). answer: 모범답안 200~240자 (문단은 줄바꿈). $topic" . $seg('answer');
+            $schema = $S(['prompt' => $T, 'ko' => $T, 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T]);
+        } else failRequest(400, 'Unknown part');
+    } elseif ($task === 'words') {
+        // 문제 창에서 고른 단어: 병음·품사·뜻
+        $items = array_slice(array_values(array_filter(array_map(function ($w) use ($str) { return $str($w, 20); }, (array) ($body->words ?? [])))), 0, 40);
+        if (!$items) failRequest(400, 'No words');
+        $system = "너는 한국인 HSK 5급 학습자의 단어장을 채우는 중국어 선생님이다. 문맥 속 뜻을 고른다.";
+        $user = "[문맥]\n" . $str($body->ctx ?? '', 3000) . "\n\n[단어] " . implode(', ', $items) . "\n\n"
+            . "items: 단어마다 순서대로 w(단어 그대로), py(성조 부호 병음), pos(품사 한국어 한 글자: 명·동·형·부·양·대·수·개·접·조·감·성어 등), ko(문맥에 맞는 한국어 뜻, 짧게).";
+        $schema = $S(['items' => $A($S(['w' => $T, 'py' => $T, 'pos' => $T, 'ko' => $T]))]);
+    } else failRequest(400, 'Unknown task');
+    // 문제 만들기·단어 채우기는 창에서 고른 모델. 'auto' = 값싼 모델부터, 한도·오류면 다음 모델로 (유료 Pro는 마지막)
+    $model = $conf['model'];
+    $tryModels = [$model];
+    $pickable = $task === 'gen' || $task === 'words';
+    if ($pickable && ($body->model ?? '') === 'auto') { $model = 'auto'; $tryModels = aiAuto($conf['models'] ?? []) ?: [$conf['model']]; }
+    elseif ($pickable && is_string($body->model ?? null) && in_array($body->model, (array) ($conf['models'] ?? []), true)) $tryModels = [$model = $body->model];
+
+    // 호스팅이 연결을 먼저 끊어도 끝까지 만들어 data/ai-jobs/에 둠 (2일). 다시 물으면 그 답을, 만드는 중이면 202 busy.
+    //  {again: true}: 저장한 답을 버리고 새로 받음
+    $jobDir = $dir . '/ai-jobs';
+    if (!is_dir($jobDir)) @mkdir($jobDir, 0750);
+    foreach ((array) @glob($jobDir . '/*') as $f) if (@filemtime($f) < time() - 2 * 86400) @unlink($f);
+    $job = $jobDir . '/' . sha1($model . '|' . $system . '|' . $user);
+    clearstatcache();
+    if (!empty($body->again) && !is_file("$job.lock")) @unlink("$job.json");
+    if (is_file("$job.json")) { readfile("$job.json"); exit; }
+    if (is_file("$job.lock") && @filemtime("$job.lock") > time() - 200) { http_response_code(202); echo json_encode(['busy' => 1]); exit; }
+    $aiLimit('ai-usage.json', 1000, 100);
+    @touch("$job.lock");
+    register_shutdown_function(function () use ($job) { @unlink("$job.lock"); });
+    ignore_user_abort(true);
+    @set_time_limit(300 * count($tryModels));
+    foreach ($tryModels as $model) {
+        @touch("$job.lock");
+        [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($model) . ':generateContent', $conf['key'], [
+            'systemInstruction' => ['parts' => [['text' => $system]]],
+            'contents' => [['role' => 'user', 'parts' => [['text' => $user]]]],
+            'generationConfig' => ['responseMimeType' => 'application/json', 'responseSchema' => $schema],
+        ], 280);
+        if ($st === 200 || !in_array($st, [0, 429, 500, 503, 504], true)) break;
+    }
+    if ($st !== 200) {
+        // 5xx로 보내면 호스팅이 본문을 자기 오류 페이지로 바꿈 → 200 + aiFail
+        $msg = is_array($res) ? (string) ($res['error']['message'] ?? '') : '';
+        echo json_encode(['aiFail' => 1, 'error' => 'Gemini error', 'gemini' => $st, 'detail' => function_exists('mb_substr') ? mb_substr($msg, 0, 300, 'UTF-8') : substr($msg, 0, 300)], JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    $text = '';
+    foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (empty($p['thought']) && is_string($p['text'] ?? null)) $text .= $p['text'];
+    $data = json_decode(trim(preg_replace('/^```(?:json)?|```$/m', '', $text)), true);
+    if (!is_array($data)) { echo json_encode(['aiFail' => 1, 'error' => 'Empty answer']); exit; }
+    $out = json_encode(['model' => $model, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'data' => $data], JSON_UNESCAPED_UNICODE);
+    @file_put_contents("$job.json", $out);
+    echo $out;
+    exit;
+}
+
 // 공유 링크 목록 (만든 사람만)
 if (isset($_GET['shares']) && $method === 'GET') {
     $list = [];
@@ -273,10 +837,33 @@ if (isset($_GET['backup']) && $method === 'GET') {
     exit;
 }
 
-// 듣기 파일(mp3 등): 문항마다 하나. 앱이 붙인 id(a_…)로 data/audio/<id>.audio + <id>.json(이름·크기·형식)
-// GET ?audio=<id> 파일 받기 · POST ?audio=<id> 파일 본문 그대로 올리기 · POST ?audio=<id>&remove=1 지우기
-// 크기는 따로 막지 않습니다. 호스팅의 PHP 한도(post_max_size)를 넘으면 그 한도를 알려 줍니다.
-// 서버 백업(JSON)에는 들어가지 않습니다.
+// 쓰지 않는 파일 정리 (서버 백업 창): 지금 학습지·보관함·자동 백업 어디에도 없는 듣기 파일(하루 지난 것),
+// 옛 방식(v32~v34)으로 받아 둔 음성. 듣기 파일은 지우거나 바꿔도 되돌리기(Ctrl+Z)가 되도록 바로 지우지 않음.
+if (isset($_GET['cleanup']) && $method === 'POST') {
+    $used = '';
+    foreach (array_merge([$dir . '/lesson.json'], glob($dir . '/archive/*.json') ?: [], glob($backupDir . '/*.json') ?: []) as $f) $used .= (string) @file_get_contents($f);
+    preg_match_all('/a_[a-z0-9]{6,40}/', $used, $m);
+    $used = array_flip($m[0]);
+    $n = 0;
+    $bytes = 0;
+    foreach (glob($dir . '/audio/*.audio') ?: [] as $f) {
+        $id = basename($f, '.audio');
+        if (isset($used[$id]) || @filemtime($f) > time() - 86400) continue;
+        $sz = (int) @filesize($f);
+        if (@unlink($f)) { @unlink("$dir/audio/$id.json"); $n++; $bytes += $sz; }
+    }
+    foreach (array_merge(glob($dir . '/tts/*.wav') ?: [], glob($dir . '/tts/*.mp3') ?: []) as $f) {
+        if (strpos(basename($f), 'l_') === 0) continue;
+        $sz = (int) @filesize($f);
+        if (@unlink($f)) { $n++; $bytes += $sz; }
+    }
+    echo json_encode(['removed' => $n, 'bytes' => $bytes]);
+    exit;
+}
+
+// 듣기 파일: 문항마다 하나, data/audio/<id>.audio + <id>.json(이름·크기·형식). 서버 백업(JSON)에는 없음.
+// GET ?audio=<id> 받기 · POST ?audio=<id> 본문 그대로 올리기 · POST ?audio=<id>&remove=1 지우기
+// 크기 제한은 호스팅의 post_max_size뿐 (넘으면 그 값을 알려 줌).
 if (isset($_GET['audio'])) {
     $aid = (string) $_GET['audio'];
     if (!preg_match('/^a_[a-z0-9]{6,40}$/D', $aid)) failRequest(400, 'Invalid audio id');
@@ -316,7 +903,7 @@ if (isset($_GET['audio'])) {
         if ($tmp !== false) @unlink($tmp);
         failRequest(500, 'Cannot save audio');
     }
-    $got = stream_copy_to_stream($in, $out); // 한 번에 메모리에 올리지 않고 그대로 옮김
+    $got = stream_copy_to_stream($in, $out);
     fclose($in);
     fclose($out);
     if ($got === false || $got === 0 || ($want > 0 && $got !== $want)) {
