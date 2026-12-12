@@ -107,7 +107,7 @@
   if (location.hash === '#notice') { // 예전 학습지 메뉴 링크 · 북마크
     history.replaceState(null, '', location.pathname + location.search);
     openNotice();
-  } else if (seen !== APP_VERSION) {
+  } else if (seen !== APP_VERSION || moved) { // 예전 주소에서는 열 때마다
     if (isNew && !seen && !moved) set(noticeKey, APP_VERSION);
     else setTimeout(openNotice, 500);
   }
