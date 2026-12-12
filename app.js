@@ -111,7 +111,12 @@ const blank = {
   sentence: () => ({ zh: '', pinyin: '', ko: '', point: '' }),
   writing: () => ({ kind: 'essay100', label: '', guide: '', target: 0, prompt: '', hints: '', answer: '', mine: '', revealed: false, grade: '' }),
   question: () => ({ type: 'choice', q: '', options: ['', '', '', ''], answer: '', explain: '', mine: '', checked: false, attempts: [], lastResult: '' }),
+  passage: () => ({ title: '', passage: '', translation: '', questions: times(3, blank.question) }),
 };
+// 독해 지문: 첫 지문은 예전 그대로 reading, 「지문 추가」로 늘린 지문은 readingMore (없으면 저장하지 않음 → 예전 기록과 같은 모양)
+const passageBases = (L = state) => ['reading', ...(L.readingMore || []).map((_, j) => `readingMore.${j}`)];
+const passagesOf = (L = state) => [L.reading, ...(L.readingMore || [])];
+const allReadingQs = (L = state) => passagesOf(L).flatMap((P) => P.questions);
 const defaultWritingSet = () => [
   { ...blank.writing(), kind: 'essay100', label: '100자 서술', guide: '그림·자료 기반', target: 100 },
   { ...blank.writing(), kind: 'essay200', label: '200자 서술', guide: '주제 제시형', target: 200 },
@@ -171,24 +176,27 @@ function normalize(d) {
     q.wrong = typeof q.wrong === 'boolean' ? q.wrong : q.lastResult === 'X';
     return q;
   };
+  const fixPassage = (r, dq) => ({
+    title: String(r.title ?? ''),
+    passage: String(r.passage ?? ''),
+    translation: String(r.translation ?? ''),
+    questions: (fix(r.questions, blank.question) || dq).map(fixChoice),
+  });
   const r = d.reading && typeof d.reading === 'object' ? d.reading : {};
-  const questions = (fix(r.questions, blank.question) || base.reading.questions).map(fixChoice);
+  const more = Array.isArray(d.readingMore) ? d.readingMore.filter((x) => x && typeof x === 'object').map((x) => fixPassage(x, [])) : [];
   const ws = fix(d.writing, blank.writing) || [];
-  return {
+  const out = {
     meta: Object.assign(base.meta, d.meta || {}),
     review: fix(d.review, blank.word) || [],
     words: fix(d.words, blank.word) || base.words,
     listening: (fix(d.listening, blank.listening) || base.listening).map(fixChoice),
     sentences: fix(d.sentences, blank.sentence) || base.sentences,
     writing: Array.from({ length: Math.max(base.writing.length, ws.length) }, (_, i) => Object.assign({}, base.writing[i] || blank.writing(), ws[i] || {})),
-    reading: {
-      title: String(r.title ?? ''),
-      passage: String(r.passage ?? ''),
-      translation: String(r.translation ?? ''),
-      questions,
-    },
+    reading: fixPassage(r, base.reading.questions),
     memo: typeof d.memo === 'string' ? d.memo : '',
   };
+  if (more.length) out.readingMore = more;
+  return out;
 }
 const cloneLesson = (lesson = state) => JSON.parse(JSON.stringify(normalize(lesson)));
 // 같은 내용이 이미 보관돼 있는지 빠르게 비교하기 위한 지문
@@ -206,7 +214,7 @@ function lessonHasContent(lesson) {
     x.listening.some((q) => has(q.question) || has(q.script)) ||
     x.sentences.some((s) => has(s.zh)) ||
     x.writing.some((w) => has(w.prompt)) ||
-    has(x.reading.passage) ||
+    passagesOf(x).some((P) => has(P.passage) || P.questions.some((q) => has(q.q))) ||
     has(x.memo)
   );
 }
@@ -229,7 +237,7 @@ function progress(lesson = state) {
   return {
     review: lesson.review.filter((w) => has(w.hanzi) && !isKnown(w)).length, // 지난 회차 중 아직 못 외운 것
     unknown: lesson.words.filter((w) => has(w.hanzi) && !isKnown(w)).length,
-    wrong: [...lesson.listening, ...lesson.reading.questions].filter((q) => q.wrong).length,
+    wrong: [...lesson.listening, ...allReadingQs(lesson)].filter((q) => q.wrong).length,
     carry: carryWords(lesson).length,
   };
 }
@@ -1571,11 +1579,10 @@ function editWriting() {
     .join('');
   return section('sec-write', '05', '쓰기 유형 훈련', '写作 · 100자 서술 + 200자 서술', `${rows}`);
 }
-function editReading() {
-  const R = state.reading;
-  const qs = R.questions
+function editPassage(base, P, k, many) {
+  const qs = P.questions
     .map((q, i) => {
-      const p = `reading.questions.${i}`;
+      const p = `${base}.questions.${i}`;
       const isChoice = q.type === 'choice';
       const ansOpts = isChoice
         ? [['', '정답'], ['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D']]
@@ -1584,7 +1591,7 @@ function editReading() {
         <span class="c-no">${i + 1}</span>
         <div class="egrid">
           <div class="q-line">${sel(`${p}.type`, q.type, [['choice', '객관식'], ['ox', 'OX']], true)}${inp(`${p}.q`, q.q, '', '문제')}${wrongToggle(p, q)}</div>
-          ${isChoice ? q.options.map((o, k) => `<div class="opt-in"><span class="L">${'ABCD'[k]}</span>${inp(`${p}.options.${k}`, o, '', '보기', true)}</div>`).join('') : ''}
+          ${isChoice ? q.options.map((o, j) => `<div class="opt-in"><span class="L">${'ABCD'[j]}</span>${inp(`${p}.options.${j}`, o, '', '보기', true)}</div>`).join('') : ''}
           <div>${sel(`${p}.answer`, q.answer, ansOpts)}</div>
           <div>${inp(`${p}.explain`, q.explain, '', '해설 (선택)')}</div>
         </div>
@@ -1592,16 +1599,24 @@ function editReading() {
       </div>`;
     })
     .join('');
-  return section(
-    'sec-read', '04', '독해 유형 훈련', '阅读 · 빈칸 / 배열 / 장문 이해',
-    `<div class="egrid single">
-      ${inp('reading.title', R.title, 'big', '지문 제목 / 유형', true)}
-      ${area('reading.passage', R.passage, '', '지문 또는 단락', 6, true)}
-      ${area('reading.translation', R.translation, '', '해석 / 문제 근거 메모', 4)}
+  const head = many ? `<div class="passage-h"><span class="passage-no">지문 ${k + 1}</span>${k ? `<button class="mini ghost" data-action="del-passage" data-arg="${k - 1}">지문 ${k + 1} 지우기</button>` : ''}</div>` : '';
+  return `<div class="passage-block">${head}
+    <div class="egrid single">
+      ${inp(`${base}.title`, P.title, 'big', '지문 제목 / 유형', true)}
+      ${area(`${base}.passage`, P.passage, '', '지문 또는 단락', 6, true)}
+      ${area(`${base}.translation`, P.translation, '', '해석 / 문제 근거 메모', 4)}
     </div>
     <h3 class="sub-h">문제</h3>
     ${qs}
-    <div class="row-tools">${addBtn('reading.questions', '문제 추가')}${bulkBox('rq', '문제 | A | B | C | D | 정답 | 해설\n(OX 문제는 문제 | | | | | O)')}</div>`
+    <div class="row-tools">${addBtn(`${base}.questions`, '문제 추가')}${bulkBox(`rq${k || ''}`, '문제 | A | B | C | D | 정답 | 해설\n(OX 문제는 문제 | | | | | O)')}</div>
+  </div>`;
+}
+function editReading() {
+  const list = passagesOf();
+  const blocks = passageBases().map((base, k) => editPassage(base, list[k], k, list.length > 1)).join('');
+  return section(
+    'sec-read', '04', '독해 유형 훈련', `阅读 · 빈칸 / 배열 / 장문 이해${list.length > 1 ? ` · 지문 ${list.length}개` : ''}`,
+    `${blocks}<div class="row-tools passage-add"><button class="mini" data-action="add-passage">+ 지문 추가</button></div>`
   );
 }
 
@@ -1678,12 +1693,12 @@ function studyListening(show = () => true) {
   }).join('');
   return section('sec-listen', '02', '듣기 유형 훈련', `听力 · ${list.length}문항`, items);
 }
-function readingQuestion(q, i, n, tools = '') {
-  return choiceCard(q, `reading.questions.${i}`, {
+function readingQuestion(q, i, n, tools = '', base = 'reading') {
+  return choiceCard(q, `${base}.questions.${i}`, {
     tools,
     no: n + 1,
     title: q.q,
-    name: `q${i}`,
+    name: `${base}-q${i}`,
     choices: q.type === 'ox' ? [['O', null], ['X', null]] : q.options.map((o, k) => ['ABCD'[k], o]).filter(([, o]) => has(o)),
   });
 }
@@ -1878,21 +1893,29 @@ function studyWriting(show = () => true) {
   return section('sec-write', '05', '쓰기 유형 훈련', '写作 · 100자 서술 + 200자 서술', items);
 }
 function studyReading() {
-  const R = state.reading;
-  const qs = R.questions
-    .map((q, i) => ({ q, i }))
-    .filter((x) => has(x.q.q))
-    .map(({ q, i }, n) => readingQuestion(q, i, n))
-    .join('');
-  if (!has(R.passage) && !qs) return section('sec-read', '04', '독해 유형 훈련', '阅读', empty('지문 없음'));
-  return section(
-    'sec-read', '04', '독해 유형 훈련', '阅读 · 빈칸 / 배열 / 장문 이해',
-    `${has(R.title) ? `<h3 class="r-title zh">${esc(R.title)}</h3>` : ''}
+  const list = passagesOf();
+  const many = list.filter((P) => has(P.passage) || P.questions.some((q) => has(q.q))).length > 1;
+  let n = 0, k = 0;
+  const blocks = passageBases().map((base, j) => {
+    const R = list[j];
+    const qs = R.questions
+      .map((q, i) => ({ q, i }))
+      .filter((x) => has(x.q.q))
+      .map(({ q, i }) => readingQuestion(q, i, n++, '', base))
+      .join('');
+    if (!has(R.passage) && !qs) return '';
+    k++;
+    const title = many ? `<span class="passage-no">지문 ${k}</span>${esc(R.title)}` : esc(R.title);
+    return `<div class="passage-block">
+    ${has(R.title) || many ? `<h3 class="r-title zh">${title}</h3>` : ''}
     ${has(R.passage) ? `<div class="passage zh">${nl2br(R.passage)}</div>
-    <div class="r-tools no-print">${sayBtn('reading.passage', '▶ 지문 듣기')}</div>` : ''}
+    <div class="r-tools no-print">${sayBtn(`${base}.passage`, '▶ 지문 듣기')}</div>` : ''}
     ${has(R.translation) ? `<div class="trans hm exam-hide"><span class="lbl">해석</span>${nl2br(R.translation)}</div>` : ''}
-    ${qs ? `<h3 class="sub-h">문제</h3>${qs}` : ''}`
-  );
+    ${qs ? `<h3 class="sub-h">문제</h3>${qs}` : ''}
+  </div>`;
+  }).join('');
+  if (!blocks) return section('sec-read', '04', '독해 유형 훈련', '阅读', empty('지문 없음'));
+  return section('sec-read', '04', '독해 유형 훈련', `阅读 · 빈칸 / 배열 / 장문 이해${many ? ` · 지문 ${k}개` : ''}`, blocks);
 }
 function memoSection() {
   const study = ui.mode === 'study';
@@ -1969,11 +1992,14 @@ function collectLesson() {
       if (!wrong(q)) return;
       lesson.listening.push({ ...q, mine: '', checked: false, _wrong0: q.wrong, _base: q.attempts.length, _src: [{ id: e.id, path: `listening.${i}` }], _from: date });
     });
-    L.reading.questions.forEach((q, i) => {
-      if (!wrong(q)) return;
-      lesson.reading.questions.push({
-        ...q, mine: '', checked: false, _wrong0: q.wrong, _base: q.attempts.length, _src: [{ id: e.id, path: `reading.questions.${i}` }],
-        _from: date, _rtitle: L.reading.title, _passage: L.reading.passage,
+    passageBases(L).forEach((base, j) => {
+      const P = passagesOf(L)[j];
+      P.questions.forEach((q, i) => {
+        if (!wrong(q)) return;
+        lesson.reading.questions.push({
+          ...q, mine: '', checked: false, _wrong0: q.wrong, _base: q.attempts.length, _src: [{ id: e.id, path: `${base}.questions.${i}` }],
+          _from: date, _rtitle: P.title, _passage: P.passage,
+        });
       });
     });
     // 자가평가 ✕·△인 쓰기: 빈 칸으로 다시 써 보고, ○로 매기면 다음부터 빠짐
@@ -2678,8 +2704,12 @@ const BULK = {
   },
 };
 const HEADER_WORDS = /^(#|no\.?|번호|한자|汉字|단어|병음|拼音|중국어|原文|문장|문제|题目|정답|答案)$/i;
+const bulkCfg = (key) => {
+  const m = /^rq(\d+)$/.exec(key); // 추가 지문의 문제: rq1 → readingMore.0.questions
+  return m ? { ...BULK.rq, path: `readingMore.${Number(m[1]) - 1}.questions` } : BULK[key];
+};
 function bulkApply(key) {
-  const cfg = BULK[key];
+  const cfg = bulkCfg(key);
   const text = $(`#bulk-${key}`).value;
   const rows = text
     .split(/\r?\n/)
@@ -2795,9 +2825,25 @@ function handleAction(action, arg) {
       render();
       break;
     case 'add-row': {
-      const make = { words: blank.word, listening: blank.listening, sentences: blank.sentence, writing: blank.writing, 'reading.questions': blank.question }[arg];
+      const make = /\.questions$/.test(arg) ? blank.question : { words: blank.word, listening: blank.listening, sentences: blank.sentence, writing: blank.writing }[arg];
       getPath(state, arg).push(make());
       if (arg === 'words') ui.wordOrder = null;
+      persist();
+      render();
+      break;
+    }
+    case 'add-passage':
+      (state.readingMore = state.readingMore || []).push(blank.passage());
+      persist();
+      render();
+      document.querySelector('#sec-read .passage-block:last-of-type')?.scrollIntoView({ block: 'start' });
+      break;
+    case 'del-passage': {
+      const j = Number(arg), P = state.readingMore?.[j];
+      if (!P) break;
+      if ((has(P.passage) || P.questions.some((q) => has(q.q))) && !confirm(`지문 ${j + 2}와 그 문제를 지우시겠습니까?`)) break;
+      state.readingMore.splice(j, 1);
+      if (!state.readingMore.length) delete state.readingMore;
       persist();
       render();
       break;

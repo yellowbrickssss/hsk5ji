@@ -40,7 +40,7 @@
   const meta = lesson.meta || {};
   const count = (arr, f) => list(arr).filter((x) => x && has(x[f])).length;
   const words = count(lesson.words, 'hanzi');
-  const filled = words || count(lesson.listening, 'question') || count(lesson.sentences, 'zh') || count(lesson.writing, 'prompt') || has(lesson.reading?.passage) || has(lesson.memo);
+  const filled = words || count(lesson.listening, 'question') || count(lesson.sentences, 'zh') || count(lesson.writing, 'prompt') || has(lesson.reading?.passage) || list(lesson.readingMore).some((P) => has(P?.passage)) || has(lesson.memo);
   const review = data.review && data.review.session ? data.review : null;
   const isNew = !filled && !library.length && !review;
 

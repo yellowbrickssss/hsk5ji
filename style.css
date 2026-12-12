@@ -567,6 +567,12 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .g:last-child { border-radius: 0 var(--r) var(--r) 0; }
 @media (hover: hover) { .g:hover { background: var(--banana-soft); } }
 .g.on { background: var(--ink); color: var(--banana); border-color: var(--ink); }
+.passage-block + .passage-block { margin-top: 28px; padding-top: 22px; border-top: 2px dashed #d0d0d0; }
+.passage-h { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.passage-no { display: inline-block; margin-right: 8px; padding: 1px 8px; background: var(--ink); color: #fff; font: 600 12px/1.6 var(--kr); border-radius: var(--r); vertical-align: middle; }
+.passage-h .mini { margin-left: auto; }
+.passage-add { margin-top: 18px; }
+@media print { .passage-no { background: none; color: var(--ink); border: 1px solid var(--ink); } }
 .answer-box { display: none; margin-top: 8px; padding: 8px 12px; border-left: 3px solid var(--ink); background: var(--banana-soft); font-size: 16px; }
 .wq.is-revealed .answer-box { display: block; }
 .ab-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px; }
