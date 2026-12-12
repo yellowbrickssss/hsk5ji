@@ -33,6 +33,9 @@ if (isset($_GET['source'])) {
     exit;
 }
 
+// 덩어리 표현: 문제 창·프리노트에선 골라 넣기, 직접 쓴 학습지(독해 풀이)에선 보여 주기만
+const PHRASES_HINT = "phrases: 낱말 하나씩 나누면 뜻이 안 잡히는 덩어리 표현 가운데 이 글에 나온 것 0~5개 (성어·관용구·고정 구문·늘 같이 쓰는 짝, 예: 不得不, 对…感兴趣, 一举两得, 说不定). 낱말 하나짜리 쉬운 단어는 넣지 않는다. zh 글에 나온 모양 그대로 (떨어진 짝은 …로), py 성조 부호 병음, ko 한국어 뜻 짧게.";
+
 function failRequest($status, $message) {
     http_response_code($status);
     echo json_encode(['error' => $message]);
@@ -659,9 +662,9 @@ if (isset($_GET['ai'])) {
             . "zh: 노트 전체를 자연스러운 중국어로 (한국어 부분은 옮기고, 중국어 부분은 고쳐서, 원래 순서대로. 문단은 줄바꿈).\n"
             . "seg: zh를 낱말마다 | 로 나눈 것 (글자·문장부호는 그대로, 예: 我|昨天|去|图书馆|借|书|。).\n"
             . "fixes: 학습자가 중국어로 쓴 부분에서 고친 곳만. 원래 부분(from)·고친 부분(to)·이유(why, 한국어 한 문장). 한국어 부분은 넣지 않는다. 없으면 빈 배열.\n"
-            . "better: 이 노트에서 외워 둘 만한 표현 2~4개 (zh 중국어, ko 한국어 뜻·쓰임 한 줄).\n"
+            . "better: 이 노트에서 외워 둘 만한 표현 2~4개 (zh 중국어, py 성조 부호 병음, ko 한국어 뜻·쓰임 한 줄).\n"
             . "comment: 한국어 한두 문장. 다정하게, 꾸짖지 않는다.";
-        $schema = $S(['zh' => $T, 'seg' => $T, 'fixes' => $A($S(['from' => $T, 'to' => $T, 'why' => $T])), 'better' => $A($S(['zh' => $T, 'ko' => $T])), 'comment' => $T]);
+        $schema = $S(['zh' => $T, 'seg' => $T, 'fixes' => $A($S(['from' => $T, 'to' => $T, 'why' => $T])), 'better' => $A($S(['zh' => $T, 'py' => $T, 'ko' => $T])), 'comment' => $T]);
     } elseif ($task === 'read') {
         $passage = $str($body->passage ?? '', 6000);
         if ($passage === '') failRequest(400, 'No passage');
@@ -669,8 +672,9 @@ if (isset($_GET['ai'])) {
         $user = ($str($body->title ?? '', 200) !== '' ? "[제목] " . $str($body->title ?? '', 200) . "\n" : '') . "[지문]\n" . $passage . "\n\n"
             . "sentences: 지문을 문장 단위로 나누어 순서대로 빠짐없이. 각 문장마다 zh(원문 그대로), ko(자연스러운 한국어 해석), "
             . "structure(문장 뼈대·문법 포인트를 한국어로 한두 줄. 쉬운 문장은 짧게), words(5급 수준에서 어려울 단어·표현 0~4개: w 중국어, py 성조 부호 병음, ko 뜻).\n"
-            . "gist: 지문 전체 요지 한두 문장 (한국어).";
-        $schema = $S(['sentences' => $A($S(['zh' => $T, 'ko' => $T, 'structure' => $T, 'words' => $A($S(['w' => $T, 'py' => $T, 'ko' => $T]))])), 'gist' => $T]);
+            . "gist: 지문 전체 요지 한두 문장 (한국어).\n" . PHRASES_HINT;
+        $schema = $S(['sentences' => $A($S(['zh' => $T, 'ko' => $T, 'structure' => $T, 'words' => $A($S(['w' => $T, 'py' => $T, 'ko' => $T]))])), 'gist' => $T,
+            'phrases' => $A($S(['zh' => $T, 'py' => $T, 'ko' => $T]))]);
     } elseif ($task === 'solve') {
         // 답지 없는 독해·듣기 문항 풀이: 정답 + 근거 + 해설 + 오답 이유
         $ox = ($body->type ?? '') === 'ox';
@@ -717,33 +721,55 @@ if (isset($_GET['ai'])) {
                 . " explain에는 원래 문제에서 헷갈린 포인트가 무엇인지도 한 문장 넣는다.\n\n";
         }
         $Q = $S(['q' => $T, 'options' => $A($T), 'answer' => ['type' => 'STRING', 'enum' => ['A', 'B', 'C', 'D']], 'explain' => $T]);
+        $PH = $A($S(['zh' => $T, 'py' => $T, 'ko' => $T]));
         $topic = "topic: 이 문제의 주제 (한국어 2~6자).";
-        $seg = function ($f) { return " seg: $f 글을 낱말마다 | 로 나눈 것 (글자·문장부호는 그대로, 예: 我|昨天|去|图书馆|借|书|。)."; };
+        $seg = function ($f) { return " seg: $f 글을 낱말마다 | 로 나눈 것 (글자·문장부호는 그대로, 예: 我|昨天|去|图书馆|借|书|。).\n" . PHRASES_HINT; };
         if ($part === 'listen') {
             $talk = ($body->form ?? '') !== 'mono';
             $user .= "듣기 문제 1개.\n"
                 . ($talk ? "script: 남녀 대화. 줄마다 「男：」 또는 「女：」로 시작, 2~4번 주고받음 (모두 60~140자).\n"
                     : "script: 한 사람이 말하는 단문 (뉴스·안내·이야기·강연 등, 100~180자). 말하는 사람 표시 없이.\n")
-                . "question: 질문 중국어 한 문장 (예: 男的是什么意思？/ 这段话主要谈的是什么？). options: 보기 4개 (중국어, 짧게, 기호 없이). answer: 정답 기호. "
+                . "question: 질문 중국어 한 문장. options: 보기 4개 (중국어, 짧게, 기호 없이). answer: 정답 기호. "
                 . "explain: 한국어 해설 두세 문장 (대본 속 근거 포함). type: detail(세부)·main(요지)·intent(의도)·inference(추론) 중 하나. cue: 상황 한국어 한 줄. $topic" . $seg('script');
+            $qt = ['detail' => "세부정보: 누가·언제·어디서·무엇을·얼마 등 대본에 나온 사실을 묻는다 (예: 女的明天要去哪儿？). 숫자·시간·장소가 섞여 헷갈리게.",
+                'main' => "주제·요지: 전체 중심 내용을 묻는다 (예: 这段话主要谈的是什么？/ 他们在谈什么？). 한 부분만 맞는 보기를 함정으로.",
+                'intent' => "화자 의도: 말하는 사람의 뜻·태도·하려는 일을 묻는다 (예: 男的是什么意思？/ 说话人的态度是什么？). 겉말과 속뜻이 다르게.",
+                'inference' => "추론·판단: 대본에 직접 나오지 않지만 미루어 알 수 있는 것을 묻는다 (예: 根据这段话，可以知道什么？/ 男的最可能是做什么的？)."];
+            $q = (string) ($body->qtype ?? '');
+            if (isset($qt[$q])) $user .= "\n[질문 유형 — 꼭 이것으로, type도 $q] " . $qt[$q];
             $schema = $S(['script' => $T, 'question' => $T, 'options' => $A($T), 'answer' => ['type' => 'STRING', 'enum' => ['A', 'B', 'C', 'D']], 'explain' => $T,
-                'type' => ['type' => 'STRING', 'enum' => ['detail', 'main', 'intent', 'inference']], 'cue' => $T, 'topic' => $T, 'seg' => $T]);
+                'type' => ['type' => 'STRING', 'enum' => ['detail', 'main', 'intent', 'inference']], 'cue' => $T, 'topic' => $T, 'seg' => $T, 'phrases' => $PH]);
         } elseif ($part === 'read') {
-            $user .= "독해 문제: 지문 1개 + 문제 3개.\ntitle: 중국어 제목. passage: 지문 250~400자 (설명문·이야기·논설 중 하나, 문단은 줄바꿈). translation: 한국어 해석.\n"
-                . "questions: 문제 3개. q 중국어 질문, options 보기 4개 (기호 없이), answer 정답 기호, explain 한국어 해설 한두 문장 (근거 문장 포함). $topic" . $seg('passage');
-            $schema = $S(['title' => $T, 'passage' => $T, 'translation' => $T, 'questions' => $A($Q), 'topic' => $T, 'seg' => $T]);
+            $rk = (string) ($body->rkind ?? '');
+            $genre = ['설명문', '이야기', '논설문', '신문 기사'][((int) ($body->seed ?? 0)) % 4];
+            if ($rk === 'blank') {
+                $user .= "독해 빈칸 채우기: 짧은 글 1개 + 빈칸 3개.\ntitle: 중국어 제목. passage: $genre 180~280자. 빈칸 자리는 글 속에 （1）______ （2）______ （3）______ 처럼 번호와 밑줄로 비워 둔다 (문단은 줄바꿈). "
+                    . "translation: 빈칸을 정답으로 채운 글의 한국어 해석.\n"
+                    . "questions: 빈칸 순서대로 3개. 1·2번은 알맞은 낱말 고르기 (뜻이 비슷한 낱말·호응 짝으로 헷갈리게), 3번은 알맞은 문장 고르기 (보기는 짧은 문장). "
+                    . "q는 「第（1）空应该填：」처럼, options 보기 4개 (기호 없이), answer 정답 기호, explain 한국어 해설 한두 문장 (앞뒤 문맥 근거). $topic" . $seg('passage');
+            } elseif ($rk === 'order') {
+                $user .= "독해 순서 배열: 문장 묶음 3개.\ntitle: 「排列顺序」. passage: 묶음마다 「1.」「2.」「3.」 줄로 시작하고, 그 아래 ① ② ③ ④ 네 줄에 한 단락을 이루는 문장 네 개를 순서를 섞어 적는다 (줄바꿈, 묶음 사이 빈 줄). "
+                    . "접속사·대명사·시간 순서로 차례를 알 수 있게. translation: 묶음마다 바른 순서로 이은 글의 한국어 해석.\n"
+                    . "questions: 묶음마다 1개씩 3개. q는 「第1组正确的顺序是：」처럼, options는 ①②③④를 늘어놓은 순서 4개 (예: ②①④③, 정답 하나만 맞게), answer 정답 기호, explain 한국어 해설 한두 문장 (어떤 낱말이 순서를 알려 주는지). $topic" . $seg('passage');
+            } else {
+                $rqs = ['detail' => '세부 내용 (지문에 나온 사실)', 'main' => '주제·제목 (中心思想·最适合做标题的是)', 'inference' => '추론·글쓴이 태도', 'word' => '밑줄 친 낱말·문장의 뜻 (q에 그 말을 「」로 넣음)'];
+                $want = array_values(array_filter(array_map(function ($k) use ($rqs) { return $rqs[(string) $k] ?? null; }, array_slice((array) ($body->rq ?? []), 0, 3))));
+                $user .= "독해 문제: 지문 1개 + 문제 3개.\ntitle: 중국어 제목. passage: 지문 250~400자 ($genre, 문단은 줄바꿈). translation: 한국어 해석.\n"
+                    . "questions: 문제 3개" . ($want ? " — 차례대로 " . implode(' / ', $want) . " 을 묻는다" : '') . ". q 중국어 질문, options 보기 4개 (기호 없이), answer 정답 기호, explain 한국어 해설 한두 문장 (근거 문장 포함). $topic" . $seg('passage');
+            }
+            $schema = $S(['title' => $T, 'passage' => $T, 'translation' => $T, 'questions' => $A($Q), 'topic' => $T, 'seg' => $T, 'phrases' => $PH]);
         } elseif ($part === 'write100') {
             $user .= "쓰기 100자 (그림 보고 쓰기). 실제 시험은 그림 4장이지만, 그림 대신 장면 4개를 한국어로 설명한다.\n"
                 . "scenes: 이야기 순서대로 장면 4개 (한국어 한 문장씩). hints: 쓸 만한 중국어 낱말 5개 (쉼표로 구분). answer: 모범답안 100~130자. $topic" . $seg('answer');
-            $schema = $S(['scenes' => $A($T), 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T]);
+            $schema = $S(['scenes' => $A($T), 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T, 'phrases' => $PH]);
         } elseif ($part === 'write200') {
             $user .= "쓰기 200자 (주제 제시형).\nprompt: 주제를 주는 중국어 문제 문장 (예: 请以“……”为题，写一篇短文。). ko: 문제의 한국어 뜻. "
                 . "hints: 써 볼 만한 중국어 표현 4~5개 (쉼표로 구분). answer: 모범답안 200~240자 (문단은 줄바꿈). $topic" . $seg('answer');
-            $schema = $S(['prompt' => $T, 'ko' => $T, 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T]);
+            $schema = $S(['prompt' => $T, 'ko' => $T, 'hints' => $T, 'answer' => $T, 'topic' => $T, 'seg' => $T, 'phrases' => $PH]);
         } else failRequest(400, 'Unknown part');
     } elseif ($task === 'words') {
         // 문제 창에서 고른 단어: 병음·품사·뜻
-        $items = array_slice(array_values(array_filter(array_map(function ($w) use ($str) { return $str($w, 20); }, (array) ($body->words ?? [])))), 0, 40);
+        $items = array_slice(array_values(array_filter(array_map(function ($w) use ($str) { return $str($w, 40); }, (array) ($body->words ?? [])))), 0, 40);
         if (!$items) failRequest(400, 'No words');
         $system = "너는 한국인 HSK 5급 학습자의 단어장을 채우는 중국어 선생님이다. 문맥 속 뜻을 고른다.";
         $user = "[문맥]\n" . $str($body->ctx ?? '', 3000) . "\n\n[단어] " . implode(', ', $items) . "\n\n"
@@ -764,11 +790,11 @@ if (isset($_GET['ai'])) {
             . "answer(정답 기호 A·B·C·D, 보기가 없는 문제면 정답 글), explain(왜 정답인지 한국어 두세 문장, 근거 문장 포함), wrong(정답 아닌 보기마다 opt 기호·why 틀린 이유 한 문장), sure(high·mid·low). "
             . "듣기는 대본이 없으니 보기만 보고 고를 수 있는 만큼 고르고 sure는 low, explain에 그렇다고 쓴다.\n"
             . "쓰기면 questions는 빈 배열, prompt(문제 원문), ko(문제의 한국어 뜻), hints(제시어, 쉼표 구분), target(요구 글자 수, 모르면 0), answer(모범답안 중국어, 문단은 줄바꿈). 쓰기가 아니면 이 다섯은 빈 문자열·0.\n"
-            . "seg: 지문·질문·보기·모범답안의 중국어를 낱말마다 | 로 나눈 것 (예: 我|昨天|去|图书馆|。). note: 사진이 흐리거나 잘린 곳이 있으면 한국어 한 줄 (없으면 빈 문자열).";
+            . "seg: 지문·질문·보기·모범답안의 중국어를 낱말마다 | 로 나눈 것 (예: 我|昨天|去|图书馆|。). note: 사진이 흐리거나 잘린 곳이 있으면 한국어 한 줄 (없으면 빈 문자열).\n" . PHRASES_HINT;
         $schema = $S(['part' => ['type' => 'STRING', 'enum' => ['listen', 'read', 'write', 'other']], 'title' => $T, 'passage' => $T, 'translation' => $T,
             'questions' => $A($S(['no' => $T, 'q' => $T, 'options' => $A($T), 'answer' => $T, 'explain' => $T, 'wrong' => $A($S(['opt' => $T, 'why' => $T])),
                 'sure' => ['type' => 'STRING', 'enum' => ['high', 'mid', 'low']]])),
-            'prompt' => $T, 'ko' => $T, 'hints' => $T, 'target' => ['type' => 'INTEGER'], 'answer' => $T, 'seg' => $T, 'note' => $T]);
+            'prompt' => $T, 'ko' => $T, 'hints' => $T, 'target' => ['type' => 'INTEGER'], 'answer' => $T, 'seg' => $T, 'note' => $T, 'phrases' => $A($S(['zh' => $T, 'py' => $T, 'ko' => $T]))]);
     } else failRequest(400, 'Unknown task');
     // 문제 만들기·단어 채우기는 창에서 고른 모델. 'auto' = 값싼 모델부터, 한도·오류면 다음 모델로 (유료 Pro는 마지막)
     $model = $conf['model'];

@@ -2463,22 +2463,23 @@ function aiFreeBox(F) {
     ? `<span class="gw${freeSel.has(w) ? ' on' : ''}" data-action="free-word" data-arg="${esc(w)}">${esc(w)}</span>`
     : esc(w).replace(/\n/g, '<br>')).join('');
   const fixes = aiList(d.fixes).map((f) => `<li><span class="zh"><del>${esc(f.from)}</del> → <b>${esc(f.to)}</b></span><small>${esc(f.why)}</small></li>`).join('');
-  const better = aiList(d.better).map((b, k) => `<li><span class="zh" lang="zh-CN">${esc(b.zh)}</span>${sayBtn(`free.ai.data.better.${k}.zh`)}<small>${esc(b.ko)}</small></li>`).join('');
+  const better = aiList(d.better).filter((b) => has(b.zh)).map((b, k) => { const z = String(b.zh).trim();
+    return `<li><span class="gp zh${freeSel.has(z) ? ' on' : ''}" lang="zh-CN" data-action="free-word" data-arg="${esc(z)}">${esc(z)}</span>${sayBtn(`free.ai.data.better.${k}.zh`)}<small>${esc([b.py, b.ko].filter(has).join(' · '))}</small></li>`; }).join('');
   return `<details class="ai-box no-print" open>${aiHead(a, 'free', 'AI 첨삭', a.src !== F.text ? '고치기 전 글 기준' : '')}
     ${has(d.comment) ? `<p class="ai-comment">${nl2br(d.comment)}</p>` : ''}
-    <div class="ai-row"><span class="lbl">중국어로</span><p class="zh ai-zh" lang="zh-CN">${zh}${sayBtn('free.ai.data.zh')}</p>
-      <p class="hint-s free-pick">낱말을 눌러 고르면 단어에 넣을 수 있어요 <button class="mini" id="freeWords" data-action="free-words"${freeSel.size ? '' : ' hidden'}>단어 ${freeSel.size}개 넣기</button></p></div>
+    <div class="ai-row"><span class="lbl">중국어로</span><p class="zh ai-zh" lang="zh-CN">${zh}${sayBtn('free.ai.data.zh')}</p></div>
     ${fixes ? `<div class="ai-row"><span class="lbl">고친 곳</span><ul class="ai-fixes">${fixes}</ul></div>` : ''}
     ${better ? `<div class="ai-row"><span class="lbl">외워 둘 표현</span><ul class="ai-better">${better}</ul></div>` : ''}
+    <p class="hint-s free-pick">낱말이나 표현을 눌러 고르면 단어에 넣을 수 있어요 <button class="mini" id="freeWords" data-action="free-words"${freeSel.size ? '' : ' hidden'}>단어 ${freeSel.size}개 넣기</button></p>
   </details>`;
 }
 function freeWord(w) {
   if (freeSel.has(w)) freeSel.delete(w); else freeSel.add(w);
-  document.querySelectorAll('#sec-free .gw').forEach((el) => { if (el.dataset.arg === w) el.classList.toggle('on', freeSel.has(w)); });
+  document.querySelectorAll('#sec-free .gw, #sec-free .gp').forEach((el) => { if (el.dataset.arg === w) el.classList.toggle('on', freeSel.has(w)); });
   const b = $('#freeWords');
   if (b) { b.hidden = !freeSel.size; b.disabled = false; b.textContent = `단어 ${freeSel.size}개 넣기`; }
 }
-// 고른 낱말 → 이 노트 「단어」 (병음·품사·뜻은 AI가 채움, 실패하면 한자만)
+// 고른 낱말·외워 둘 표현 → 이 노트 「단어」 (병음·품사·뜻은 AI가 채움, 실패하면 한자만). 표현은 받은 병음·뜻을 그대로 씀
 async function freeAddWords() {
   const host = state, words = [...freeSel].filter((w) => !state.words.some((x) => x.hanzi === w));
   const b = $('#freeWords');
@@ -2486,15 +2487,18 @@ async function freeAddWords() {
   if (!(await ensureAccess(true))) return;
   if (b) { b.disabled = true; b.textContent = '넣는 중…'; }
   const info = {};
+  for (const x of aiList(state.free?.ai?.data?.better)) if (has(x.zh) && has(x.py)) info[String(x.zh).trim()] = { py: x.py, pos: '표현', ko: x.ko };
+  const ask = words.filter((w) => !info[w]);
   try {
-    for (let i = 0; i < words.length; i += 30) {
-      const r = await aiAskFetch({ task: 'words', words: words.slice(i, i + 30), ctx: String(state.free?.ai?.data?.zh || ''), model: 'auto' });
+    for (let i = 0; i < ask.length; i += 30) {
+      const r = await aiAskFetch({ task: 'words', words: ask.slice(i, i + 30), ctx: String(state.free?.ai?.data?.zh || ''), model: 'auto' });
       for (const x of aiList(r.data.items)) if (has(x.w)) info[String(x.w).trim()] = x;
     }
   } catch (err) {
     if (err.status === 401) authLost();
     aiAlert(err, `병음·뜻을 받지 못해 한자만 넣습니다.\n\n${aiErrorText(err)}`);
   }
+  for (const x of aiList(state.free?.ai?.data?.better)) { const z = String(x.zh || '').trim(); if (info[z] && !x.py) Object.assign(info[z], { pos: '표현', ko: x.ko || info[z].ko }); }
   if (host !== state) return;
   appendAfterLast(state.words, words.map((w) => { const x = info[w] || {}; return { ...blank.word(), hanzi: w, pinyin: String(x.py || ''), pos: String(x.pos || ''), meaning: String(x.ko || '') }; }));
   freeSel = new Set();
@@ -2507,7 +2511,6 @@ async function freeAddWords() {
 /* ========================= 모아 복습 =========================
    보관함 전체에서 아직 못 외운 단어와 오답 표시된 문제를 모아 한 화면에서 복습합니다.
    외움 체크·풀이 기록은 복습을 마칠 때 원래 기록에 반영합니다. */
-let collectStats = [];
 const DRAFT_SRC = 'draft'; // 모아 복습에서 「지금 학습지」를 가리키는 출처 id
 function collectLesson() {
   const lesson = newLesson();
@@ -2526,31 +2529,19 @@ function collectLesson() {
   }
   const entries = pool.sort((a, b) =>
     String(b.date || '').localeCompare(String(a.date || '')) || b.savedAt.localeCompare(a.savedAt));
-  const stats = [];
   for (const e of entries) { // 최근 기록부터: 나중에 외운 단어는 예전 기록에서 빼기
     const L = normalize(e.lesson);
     const date = L.meta.date || e.date || '';
-    // 기록마다 몇 단어가 모아 복습에 들어갔는지 (화면 위 「모은 기록」에서 확인)
-    const st = { title: e.id === DRAFT_SRC ? '지금 학습지' : (e.title || '제목 없음'), date, vocab: isVocabLesson(L), total: 0, known: 0, added: 0, dup: 0 };
-    const seen = new Set();
     for (const key of ['words', 'review']) {
       L[key].forEach((w, i) => {
         const k = String(w.hanzi ?? '').trim();
         if (!k) return;
-        const first = !seen.has(k);
-        seen.add(k);
-        if (first) st.total++;
         // 외운 단어도 모아 두고(「외운 단어도 보기」), 외움 여부는 단어마다 하나인 상태를 따릅니다.
         const known = isKnown(w);
-        if (first && known) st.known++;
-        if (!words.has(k)) {
-          words.set(k, { ...blank.word(), ...w, known, _known0: known, from: w.from || date, _src: [] });
-          if (!known) st.added++;
-        } else if (first && !known) st.dup++;
+        if (!words.has(k)) words.set(k, { ...blank.word(), ...w, known, _known0: known, from: w.from || date, _src: [] });
         words.get(k)._src.push({ id: e.id, path: `${key}.${i}` });
       });
     }
-    stats.push(st);
     // 오답 표시된 문제 + 복습해서 오답이 풀린 문제(한 번이라도 틀렸던 것, 「복습한 오답도 보기」)
     const wrong = (q) => q.wrong || q.attempts.includes('X');
     L.listening.forEach((q, i) => {
@@ -2574,7 +2565,6 @@ function collectLesson() {
     });
   }
   lesson.words = [...words.values()];
-  collectStats = stats;
   const n = entries.length - (draftIncluded ? 1 : 0);
   lesson.meta.title = `모아 복습 · ${draftIncluded ? (n ? `지금 학습지 + 기록 ${n}개` : '지금 학습지') : `기록 ${n}개`}`;
   return lesson;
@@ -2602,7 +2592,7 @@ async function startCollect(view = 'all') {
     return;
   }
   stashDraft();
-  reviewSession = { id: 'collect', collect: true, title: lesson.meta.title, date: today(), stats: collectStats };
+  reviewSession = { id: 'collect', collect: true, title: lesson.meta.title, date: today() };
   state = normalize(lesson);
   reviewSession.savedFp = fingerprint(state);
   observed = JSON.stringify(state);
@@ -2992,22 +2982,7 @@ function renderReviewBar() {
   return `<div class="review-bar no-print">
     <div><strong>${reviewSession.collect ? (ui.collectView === 'wrong' ? '오답만 복습' : '모아 복습') : '기록 복습'}</strong><span class="review-meta">${esc((reviewSession.date || '').replace(/-/g, '.'))} · ${esc(reviewSession.title || '제목 없음')}</span></div>
     <div class="review-tools"><button class="mini" data-action="close-review-session">마치고 돌아가기</button><button class="mini" data-action="close-review-new">마치고 새 학습지</button></div>
-    ${collectStatsView()}
   </div>`;
-}
-// 모아 복습: 기록마다 단어가 몇 개 들어갔는지, 안 들어간 단어는 왜 빠졌는지
-function collectStatsView() {
-  const list = reviewSession?.collect && Array.isArray(reviewSession.stats) ? reviewSession.stats : [];
-  if (!list.length) return '';
-  const row = (x) => {
-    const why = [
-      x.known ? `외운 단어 ${x.known}` : '',
-      x.dup ? `더 최근 기록과 같은 단어 ${x.dup}` : '',
-    ].filter(Boolean).join(' · ');
-    return `<li><span class="cs-d">${esc((x.date || '').replace(/-/g, '.').slice(5))}</span>${x.vocab ? '<em class="kind-tag">단어</em>' : ''}<b>${esc(x.title)}</b>
-      <span class="cs-n">단어 ${x.total} → 여기서 나옴 <b>${x.added}</b>${why ? ` <small>(${why})</small>` : ''}</span></li>`;
-  };
-  return `<details class="collect-stats"><summary>모은 기록 ${list.length}개 · 기록별 단어 수</summary><ul>${list.map(row).join('')}</ul></details>`;
 }
 function renderSessionBar() {
   const p = progress();
@@ -3319,9 +3294,12 @@ function aiReadBox(R, base) {
       ${has(s.structure) ? `<p class="ai-st">${nl2br(s.structure)}</p>` : ''}
       ${words ? `<p class="ai-words">${words}</p>` : ''}</li>`;
   }).join('');
+  // 덩어리 표현은 보여 주기만 (직접 쓴 학습지: 단어는 손으로 옮겨 적음)
+  const phr = aiList(d.phrases).filter((p) => has(p.zh)).map((p, k) => `<li><span class="zh" lang="zh-CN">${esc(p.zh)}</span>${sayBtn(`${base}.ai.data.phrases.${k}.zh`)}<small>${esc([p.py, p.ko].filter(has).join(' · '))}</small></li>`).join('');
   return `<details class="ai-box no-print" open>${aiHead(a, base, 'AI 문장 풀이', a.src !== R.passage ? '지문을 고치기 전 기준' : '')}
     ${has(d.gist) ? `<p class="ai-comment"><span class="lbl">요지</span>${esc(d.gist)}</p>` : ''}
     <ol class="ai-sents">${rows}</ol>
+    ${phr ? `<div class="ai-row"><span class="lbl">덩어리 표현</span><ul class="ai-better">${phr}</ul></div>` : ''}
   </details>`;
 }
 // Gemini 읽어 주기 (설정에서 켰을 때). 소리는 줄마다 서버에 저장 (막 받은 wav는 이 기기에서 32kbps mp3로 바꿔 다시 올림).
@@ -3529,12 +3507,31 @@ async function geminiSpeak(text, rate, gen) {
   waPlay(bufs[0], 'say', 0, undefined, rate < 0.85 ? rate / 0.9 : 1); // 「천천히」만 느리게
   return true;
 }
+const aiLine = (t) => zhOnly(t).replace(/…+|\.{2,}/g, '，').trim();
+async function aiGroupSay(dataPath, arg) {
+  const d = getPath(state, dataPath) || {}, text = aiLine(getPath(state, arg));
+  if (!has(text)) return;
+  const lines = [...aiList(d.sentences), ...aiList(d.phrases), ...aiList(d.better)].map((x) => aiLine(x.zh)).filter(has);
+  const gen = ++speakGen;
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  waStop();
+  const t0 = Date.now();
+  try { await fetchLines(lines.includes(text) ? lines : [text]); } catch (err) {
+    if (err.status === 401) { authLost(); return; }
+    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    if (gen === speakGen) speak(text, false, 0.9, true);
+    return;
+  }
+  if (gen !== speakGen) return;
+  ttsReadyAlert(t0);
+  waPlay(lineBufs.get(text), 'say', 0);
+}
 // 3초 넘게 걸렸으면 갑자기 소리 나지 않게 알린 뒤 읽음
 const ttsReadyAlert = (t0) => { if (Date.now() - t0 > 3000) alert('Gemini 음성이 준비됐습니다.\n확인을 누르면 읽습니다.'); };
 // 단어 전체 듣기: 단어마다 「단어。예문。」 한 줄, 원래 순서로
 let ttsAllLoading = '';
 function wordLine(w) {
-  const parts = [['hanzi', zhOnly(w.hanzi).replace(/[\/／]/g, '，')], ['example', zhOnly(w.example)]]
+  const parts = [['hanzi', zhOnly(w.hanzi).replace(/[\/／]|…+|\.{2,}/g, '，')], ['example', zhOnly(w.example)]]
     .map(([k, t]) => [k, t.replace(/[。.!?！？\s]+$/, '')]).filter(([, t]) => has(t));
   return { line: parts.map(([, t]) => t).join('。') + '。', kinds: parts.map(([k]) => k) };
 }
@@ -3770,6 +3767,23 @@ document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('[data-
    마음에 들면 「학습지에 넣기」. 만든 문제는 창을 닫으면 사라짐. */
 const GEN_PARTS = [['mix', '섞어서'], ['listen', '듣기'], ['read', '독해'], ['write100', '쓰기 · 100자'], ['write200', '쓰기 · 200자'], ['wrong', '오답 변주']];
 const GEN_THEMES = ['일상생활', '직장', '건강·운동', '여행', '환경', '전통문화', '과학기술', '교육·학교', '가족', '쇼핑·소비', '음식', '인간관계', '인터넷·SNS', '경제', '자연·동물', '예술·취미', '교통·도시', '심리', '역사 이야기', '사회 현상'];
+// 카드 섞기: 한 벌을 섞어 하나씩 꺼내고, 다 쓰면 다시 섞음. 같은 종류(kind)가 붙어 나오지 않게 섞음. 남은 카드는 기기에 둠
+function bagDraw(name, cards, kind = (c) => c) {
+  const k = 'zhNotepad.v1.bag.' + name;
+  let b;
+  try { b = JSON.parse(localStorage.getItem(k)) || {}; } catch (e) { b = {}; }
+  let left = (b.left || []).filter((c) => cards.includes(c));
+  for (let t = 0; !left.length || t && t < 50; t++) {
+    left = cards.slice();
+    for (let i = left.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [left[i], left[j]] = [left[j], left[i]]; }
+    if (left.every((c, i) => kind(c) !== kind(i ? left[i - 1] : b.last ?? ''))) break;
+  }
+  const c = left.shift();
+  localStorage.setItem(k, JSON.stringify({ left, last: c }));
+  return c;
+}
+const GEN_READ = [['long', '장문 이해'], ['blank', '빈칸 채우기'], ['order', '순서 배열']];
+const GEN_RQ = ['detail', 'main', 'inference', 'word']; // 장문 질문: 세부·주제·추론·어휘 뜻
 let gen = { part: '', model: '', item: null, loading: false, err: '', picks: {}, mine: '', fb: null, fbBusy: false, saved: '', audio: '', sel: new Set() };
 const genRecent = () => { try { return JSON.parse(localStorage.getItem('zhNotepad.v1.genTopics')) || []; } catch (e) { return []; } };
 // 창 하나를 두 가지로 씀: gen.mode 'gen'(문제 만들기) · 'photo'(사진으로 풀기). 바꾸면 보던 문제는 비움
@@ -3810,7 +3824,7 @@ async function genGo() {
   waStop();
   Object.assign(gen, { item: null, loading: true, err: '', picks: {}, mine: '', fb: null, saved: '', audio: '', sel: new Set() });
   genShow();
-  let part = sel === 'mix' ? ['listen', 'listen', 'read', 'write100', 'write200'][Math.floor(Math.random() * 5)] : sel, base = null;
+  let part = sel === 'mix' ? bagDraw('part', ['listen', 'listen*', 'read', 'write100', 'write200'], (c) => c.replace('*', '')).replace('*', '') : sel, base = null;
   if (sel === 'wrong') {
     base = await genWrongPick();
     if (!base) {
@@ -3820,11 +3834,20 @@ async function genGo() {
     }
     part = base.part;
   }
-  const form = base?.script ? (/[男女][一二12]?\s*[:：]/.test(base.script) ? 'talk' : 'mono') : Math.random() < 0.6 ? 'talk' : 'mono';
+  // 유형은 앱이 정해 줌: 듣기 = 4유형 × 대화/독백 8장, 독해 = 장문 2 · 빈칸 1 · 배열 1, 장문 질문 3개는 4종류에서 차례로
+  let form = '', qtype = '', rkind = '', rq = [];
+  if (base) form = base.script ? (/[男女][一二12]?\s*[:：]/.test(base.script) ? 'talk' : 'mono') : '';
+  else if (part === 'listen') [qtype, form] = bagDraw('listen', LISTENING_TYPES.flatMap(([t]) => [t + '|talk', t + '|mono']), (c) => c.split('|')[0]).split('|');
+  else if (part === 'read') {
+    rkind = bagDraw('read', ['long', 'long*', 'blank', 'order'], (c) => c.replace('*', '')).replace('*', '');
+    if (rkind === 'long') while (rq.length < 3) { const x = bagDraw('rq', GEN_RQ); if (!rq.includes(x)) rq.push(x); }
+  }
   try {
-    const r = await aiAskFetch({ task: 'gen', part, form, model: gen.model, theme: base ? '' : GEN_THEMES[Math.floor(Math.random() * GEN_THEMES.length)],
+    const r = await aiAskFetch({ task: 'gen', part, form, qtype, rkind, rq, model: gen.model, theme: base ? '' : bagDraw('theme', GEN_THEMES),
       avoid: genRecent(), seed: Math.floor(Math.random() * 1e6), ...(base ? { base } : {}) });
     const d = r.data || {};
+    if (qtype) d.type = qtype;
+    if (rkind) d.rkind = rkind;
     if (part === 'listen') Object.assign(d, genShuffle(d));
     if (part === 'read') d.questions = aiList(d.questions).slice(0, 5).map(genShuffle);
     gen.item = { part, at: r.at, model: r.model, ...d, from: base?.label || '', dict: new Set(String(d.seg || '').split(/[|\s]+/).map((w) => w.replace(/[^\p{Script=Han}]/gu, '')).filter((w) => [...w].length > 1)) };
@@ -3840,9 +3863,7 @@ async function genGo() {
 // 오답 변주: 모아 복습과 같은 오답(듣기·독해 문항, ✕·△ 쓰기) 가운데 하나. 방금 쓴 것은 되도록 피함
 async function genWrongPick() {
   await loadAllEntries(true);
-  const keep = collectStats;
   const L = collectLesson();
-  collectStats = keep;
   const cut = (t, n) => String(t ?? '').slice(0, n);
   const pool = [
     ...L.listening.filter((q) => q._wrong0 && (has(q.question) || has(q.script))).map((q) => ({ part: 'listen', kind: '듣기', question: q.question, options: q.options, answer: q.answer, script: cut(q.script, 1500), from: q._from })),
@@ -3913,7 +3934,7 @@ function genZh(text) {
 }
 function genWord(w) {
   if (gen.sel.has(w)) gen.sel.delete(w); else gen.sel.add(w);
-  document.querySelectorAll('#genBody .gw').forEach((el) => { if (el.dataset.arg === w) el.classList.toggle('on', gen.sel.has(w)); });
+  document.querySelectorAll('#genBody .gw, #genBody .gp').forEach((el) => { if (el.dataset.arg === w) el.classList.toggle('on', gen.sel.has(w)); });
   genPaintWords();
 }
 function genPaintWords(label) {
@@ -3923,6 +3944,13 @@ function genPaintWords(label) {
   b.disabled = !!label;
   b.textContent = label || `단어 ${gen.sel.size}개 넣기`;
 }
+// 덩어리 표현 (성어·관용구·짝): 낱말로 누르면 놓치는 것. 눌러 고르면 단어와 함께 넣음
+const genPhr = (it) => aiList(it?.phrases).filter((p) => has(p.zh)).slice(0, 6);
+function genPhrases(it) {
+  const ps = genPhr(it);
+  return ps.length ? `<div class="ai-row gen-phr"><span class="lbl">덩어리 표현</span><div class="phr">${ps.map((p) => { const z = String(p.zh).trim();
+    return `<button type="button" class="gp${gen.sel.has(z) ? ' on' : ''}" data-action="gen-word" data-arg="${esc(z)}"><span class="zh" lang="zh-CN">${esc(z)}</span><small>${esc([p.py, p.ko].filter(has).join(' · '))}</small></button>`; }).join('')}</div></div>` : '';
+}
 const genCtx = (it) => [it.script, it.title, it.passage, it.prompt, ...aiList(it.questions).map((q) => [q.q, ...(q.options || [])].join(' ')), it.answer].filter(has).join('\n');
 // 고른 낱말 → 오늘 AI 문제 학습지의 단어 칸 (병음·품사·뜻은 AI, 예문은 넣지 않음)
 async function genAddWords() {
@@ -3931,10 +3959,12 @@ async function genAddWords() {
   genPaintWords('넣는 중…');
   const ctx = genCtx(it);
   let info = {};
+  for (const p of genPhr(it)) info[String(p.zh).trim()] = { py: p.py, pos: '표현', ko: p.ko }; // 덩어리 표현은 받은 병음·뜻 그대로
+  const ask = words.filter((w) => !info[w]);
   try {
-    for (let i = 0; i < words.length; i += 30) { // 서버는 한 번에 40개까지: 30개씩 나눠 받음
-      if (words.length > 30) genPaintWords(`넣는 중… ${i}/${words.length}`);
-      const r = await aiAskFetch({ task: 'words', words: words.slice(i, i + 30), ctx, model: gen.model || 'auto' });
+    for (let i = 0; i < ask.length; i += 30) { // 서버는 한 번에 40개까지: 30개씩 나눠 받음
+      if (ask.length > 30) genPaintWords(`넣는 중… ${i}/${ask.length}`);
+      const r = await aiAskFetch({ task: 'words', words: ask.slice(i, i + 30), ctx, model: gen.model || 'auto' });
       for (const x of aiList(r.data.items)) if (has(x.w)) info[String(x.w).trim()] = x;
     }
   } catch (err) {
@@ -3979,7 +4009,7 @@ function genWriteView(it) {
     <div class="gen-wtools"><span class="gen-count${n >= target ? ' ok' : ''}" id="genCount">${n} / ${target}자</span>
       <button type="button" class="mini" data-action="gen-fb"${gen.fbBusy || !has(gen.mine) ? ' disabled' : ''}>${gen.fbBusy ? 'AI 보는 중…' : 'AI 첨삭'}</button></div>
     ${fbHtml}
-    <details class="pic-ans"><summary>모범답안 보기</summary><p class="zh">${genZh(it.answer)} ${genSayBtn('answer')}</p></details>`;
+    <details class="pic-ans"><summary>모범답안 보기</summary><p class="zh">${genZh(it.answer)} ${genSayBtn('answer')}</p>${genPhrases(it)}</details>`;
 }
 function genShow() {
   const it = gen.item, photo = gen.mode === 'photo';
@@ -4006,13 +4036,14 @@ function genShow() {
       body = `${has(it.cue) ? `<p class="q-exp"><span class="lbl">상황</span>${esc(it.cue)}</p>` : ''}
         <div class="dict-play"><button type="button" class="mini gen-say" data-action="gen-say" data-arg="script">▶ 듣기</button></div>
         ${genChoice(it, 'q', { title: it.question })}
-        ${pick ? `<div class="ai-row"><span class="lbl">대본</span><p class="zh gen-script">${genZh(it.script)}</p></div>` : '<details class="pic-ans"><summary>대본 보기</summary><p class="zh gen-script">' + genZh(it.script) + '</p></details>'}`;
+        ${pick ? `<div class="ai-row"><span class="lbl">대본</span><p class="zh gen-script">${genZh(it.script)}</p></div>${genPhrases(it)}` : '<details class="pic-ans"><summary>대본 보기</summary><p class="zh gen-script">' + genZh(it.script) + '</p>' + genPhrases(it) + '</details>'}`;
     } else if (it.part === 'read') {
       body = `${has(it.title) ? `<p class="gen-title zh">${esc(it.title)}</p>` : ''}<p class="zh gen-passage">${genZh(it.passage)}</p>
         ${it.questions.map((q, k) => genChoice(q, 'q' + k, { title: q.q, no: k + 1 })).join('')}
-        ${has(it.translation) ? `<details class="pic-ans"><summary>해석 보기</summary><p>${nl2br(it.translation)}</p></details>` : ''}`;
+        ${has(it.translation) ? `<details class="pic-ans"><summary>해석 보기</summary><p>${nl2br(it.translation)}</p></details>` : ''}${genPhrases(it)}`;
     } else body = genWriteView(it);
-    html = `<p class="gen-meta">${esc(label)}${has(it.topic) ? ` · ${esc(it.topic)}` : ''}${it.from ? ` · <b>${esc(it.from)} 변주</b>` : ''}<span>낱말을 누르면 단어장에 넣을 수 있음</span></p>${body}`;
+    const sub = it.part === 'listen' && !it.from ? labelOf(LISTENING_TYPES, it.type) : it.rkind ? labelOf(GEN_READ, it.rkind) : '';
+    html = `<p class="gen-meta">${esc(label)}${sub ? ` · ${esc(sub)}` : ''}${has(it.topic) ? ` · ${esc(it.topic)}` : ''}${it.from ? ` · <b>${esc(it.from)} 변주</b>` : ''}<span>낱말·표현을 누르면 단어장에 넣을 수 있음</span></p>${body}`;
   }
   $('#genBody').innerHTML = html;
   genPaintWords();
@@ -4193,11 +4224,11 @@ function snapShow() {
     const body = write
       ? `${has(it.prompt) ? `<p class="gen-prompt zh">${genZh(it.prompt)}</p>` : ''}${has(it.ko) ? `<p class="muted gen-ko">${esc(it.ko)}</p>` : ''}
         ${has(it.hints) ? `<div class="hints">${String(it.hints).split(/[,，、]/).filter(has).map((h) => `<span class="chip zh">${esc(h.trim())}</span>`).join('')}</div>` : ''}
-        <div class="ai-row"><span class="lbl">모범답안</span><p class="zh gen-script">${genZh(it.answer)} ${genSayBtn('answer')}</p></div>`
+        <div class="ai-row"><span class="lbl">모범답안</span><p class="zh gen-script">${genZh(it.answer)} ${genSayBtn('answer')}</p></div>${genPhrases(it)}`
       : `${has(it.title) ? `<p class="gen-title zh">${esc(it.title)}</p>` : ''}${has(it.passage) ? `<p class="zh gen-passage">${genZh(it.passage)}</p>` : ''}
         ${has(it.translation) ? `<details class="pic-ans"><summary>해석 보기</summary><p>${nl2br(it.translation)}</p></details>` : ''}
-        ${it.questions.map(snapQ).join('') || '<p class="muted">사진에서 문제를 찾지 못했습니다.</p>'}`;
-    html = `${thumb()}<p class="gen-meta">${esc(labelOf(SNAP_PARTS, it.kind))}${it.kind === 'listen' ? ' · 소리 없이 보기만 보고 고름' : ''}<span>낱말을 누르면 단어장에 넣을 수 있음</span></p>
+        ${it.questions.map(snapQ).join('') || '<p class="muted">사진에서 문제를 찾지 못했습니다.</p>'}${genPhrases(it)}`;
+    html = `${thumb()}<p class="gen-meta">${esc(labelOf(SNAP_PARTS, it.kind))}${it.kind === 'listen' ? ' · 소리 없이 보기만 보고 고름' : ''}<span>낱말·표현을 누르면 단어장에 넣을 수 있음</span></p>
       ${has(it.note) ? `<p class="gen-err">${esc(it.note)}</p>` : ''}${body}`;
   }
   $('#genBody').innerHTML = html;
@@ -4538,7 +4569,7 @@ const bulkCfg = (key) => {
   const m = /^rq(\d+)$/.exec(key); // 추가 지문의 문제: rq1 → readingMore.0.questions
   return m ? { ...BULK.rq, path: `readingMore.${Number(m[1]) - 1}.questions` } : BULK[key];
 };
-function bulkApply(key) {
+async function bulkApply(key) {
   const cfg = bulkCfg(key);
   const text = $(`#bulk-${key}`).value;
   let headSwap = false;
@@ -4587,13 +4618,39 @@ function bulkApply(key) {
     return;
   }
   const path = cfg.path || key;
-  const existing = cfg.path ? getPath(state, path).some((q) => has(q.q)) : state[key].some((r) => cfg.fields.some((f) => has(r[f])));
-  if (existing && !confirm(`${cfg.name} 목록을 붙여넣은 ${rows.length}줄로 바꾸시겠습니까?`)) return;
-  setPath(state, path, rows);
+  const filled = (r) => cfg.path ? has(r.q) || (r.options || []).some(has) : cfg.fields.some((f) => has(r[f]));
+  const list = getPath(state, path);
+  const n = list.filter(filled).length;
+  // 이미 적은 게 있으면: 뒤에 덧붙이기 / 바꾸기
+  const how = n ? await askChoice(`${cfg.name} ${n}개가 이미 있습니다.\n붙여넣은 ${rows.length}줄을 어떻게 넣을까요?`, ['뒤에 덧붙이기', '전체 바꾸기'], '일괄 붙여넣기') : 1;
+  if (how < 0) return;
+  let add = rows;
+  if (how === 0) {
+    if (key === 'words') { // 이미 있는 한자는 건너뜀
+      const seen = new Set(list.map((w) => String(w.hanzi ?? '').trim()).filter(Boolean));
+      add = rows.filter((w) => { const k = String(w.hanzi ?? '').trim(); return k && !seen.has(k) && seen.add(k); });
+    }
+    let at = list.length;
+    while (at > 0 && !filled(list[at - 1])) at--;
+    list.splice(at, list.length - at, ...add);
+  } else setPath(state, path, rows);
   if (key === 'words') ui.wordOrder = null;
   persist();
   render();
-  setStatus(`${cfg.name} ${rows.length}개를 넣었습니다`);
+  setStatus(`${cfg.name} ${add.length}개를 ${how === 0 ? '덧붙였습니다' : '넣었습니다'}${add.length < rows.length ? ` · 이미 있는 ${rows.length - add.length}개 제외` : ''}`);
+}
+// 고르기 창: 버튼 순서대로 0, 1… / 닫으면 -1
+function askChoice(msg, labels, title = '확인') {
+  return new Promise((done) => {
+    const d = document.createElement('dialog');
+    d.className = 'key-dialog no-print choice-dialog';
+    d.innerHTML = `<h3>${esc(title)}</h3><p class="choice-msg">${nl2br(msg)}</p><div class="key-tools">${labels.map((l, k) => `<button type="button" class="mini${k ? '' : ' key-submit'}" data-k="${k}">${esc(l)}</button>`).join('')}<button type="button" class="mini ghost" data-k="-1">취소</button></div>`;
+    let v = -1;
+    d.addEventListener('click', (e) => { const b = e.target.closest('[data-k]'); if (b) { v = Number(b.dataset.k); d.close(); } });
+    d.addEventListener('close', () => { d.remove(); done(v); });
+    document.body.append(d);
+    d.showModal();
+  });
 }
 
 /* ========================= 인쇄 ========================= */
@@ -4778,6 +4835,9 @@ function handleAction(action, arg) {
       const m = ttsOn() && arg.match(/^(words|review)\.(\d+)\.(hanzi|example)$/);
       if (m && segBusy.has(segKey(arg))) break;
       if (m) { saySegment(state[m[1]][Number(m[2])], m[3]).then((ok) => { if (!ok) speak(getPath(state, arg)); }); break; }
+      // AI 풀이·첨삭 속 문장·표현 ▶: 그 상자의 문장·표현을 한꺼번에 받아 두고 하나씩 (요청 1~2번)
+      const grp = ttsOn() && arg.match(/^(.+\.ai\.data)\.(?:sentences|phrases|better)\.\d+\.zh$/);
+      if (grp) { aiGroupSay(grp[1], arg); break; }
       // Gemini 음성: 독해 지문 · 프리노트 「중국어로」, 그리고 mp3를 올리지 않은 듣기 문항의 들린 내용
       const lq = ttsOn() && /^listening\.\d+\.script$/.test(arg) && getPath(state, arg.replace(/\.script$/, ''));
       if (lq && !lq.audio?.id) { listenSay(lq); break; }
