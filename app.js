@@ -2377,13 +2377,14 @@ function enterVocab(lesson, id, savedAt = '') {
   ui.mode = 'study';
   ui.wordOrder = null;
   ui.card = null;
-  ui.vocabTab = state.words.some((w) => has(w.hanzi)) ? 'list' : 'input';
+  const empty = !state.words.some((w) => has(w.hanzi));
+  ui.vocabTab = 'input'; // 보관함에서 열어도 일반 학습지처럼 고칠 수 있는 「단어 넣기」로. 외우기는 위 탭에서
   syncText = vocabText;
   if (fresh && lessonHasContent(state)) saveReviewResult(true);
   persist();
   render();
   window.scrollTo({ top: 0 });
-  if (ui.vocabTab === 'input') focusVocabAdd();
+  if (empty) focusVocabAdd(); // 빈 학습지만 바로 입력 칸으로 (태블릿에서 키보드가 불쑥 뜨지 않게)
 }
 async function openVocab(id) {
   if (isVocab() && reviewSession.id === id) return;
