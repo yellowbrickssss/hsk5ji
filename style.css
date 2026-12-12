@@ -212,6 +212,8 @@ details.ctx summary { cursor: pointer; font: 600 12px var(--mono); color: var(--
 details.ctx .passage { margin-top: 8px; font-size: 15px; line-height: 1.8; box-shadow: none; border-width: 1px; }
 .shelf-note { margin: 0 0 12px; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .shelf-note .mini { margin-left: auto; }
+.shelf-kinds { margin-bottom: 8px; }
+.shelf-kinds .seg { margin-left: 0; }
 .shelf-search { display: grid; gap: 8px; margin-bottom: 10px; }
 .shelf-search .f { border: 1px solid var(--ink); padding: 7px 10px; background: #fff; font-size: 13px; }
 .shelf-search .f:focus { background: var(--banana-soft); }

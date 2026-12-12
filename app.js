@@ -308,7 +308,7 @@ let draftState = null;
 let draftUi = null;
 let reviewSession = null;
 let session = { source: 'new', label: '새 학습지', syncable: true };
-let ui = { mode: 'edit', hidePinyin: false, hideMeaning: false, printMode: 'answer', wordDir: 'zh', wordOrder: null, shelfOpen: false, shelfDateQuery: '', shelfTitleQuery: '' };
+let ui = { mode: 'edit', hidePinyin: false, hideMeaning: false, printMode: 'answer', wordDir: 'zh', wordOrder: null, shelfOpen: false, shelfDateQuery: '', shelfTitleQuery: '', shelfKind: '' };
 let printing = false;
 const isReviewing = () => !!reviewSession;
 const isVocab = () => !!reviewSession && !!reviewSession.vocab;
@@ -401,7 +401,7 @@ function persist() {
     const lesson = isReviewing() && draftState ? draftState : state;
     // 복습 중이면 복습 상태도 함께 저장해 새로고침 뒤에 그대로 이어 갑니다.
     const review = isReviewing() ? { session: reviewSession, lesson: state, draftUi } : null;
-    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt }));
+    const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}) }));
     localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
   } catch (e) {
@@ -2775,12 +2775,14 @@ function renderShelf() {
   el.hidden = !ui.shelfOpen;
   const dateQuery = String(ui.shelfDateQuery || '').trim();
   const titleQuery = String(ui.shelfTitleQuery || '').trim().toLowerCase();
+  const kind = ['lesson', 'vocab'].includes(ui.shelfKind) ? ui.shelfKind : '';
   // 공부한 날짜 순으로 표시 (복습 결과를 반영해도 순서가 흔들리지 않게)
   const byDate = [...library].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.savedAt.localeCompare(a.savedAt));
   const filtered = byDate.filter((item) => {
     const d = String(item.date || '').replace(/\./g, '-');
     const t = String(item.title || '').toLowerCase();
-    return (!dateQuery || d.includes(dateQuery)) && (!titleQuery || t.includes(titleQuery));
+    return (!dateQuery || d.includes(dateQuery)) && (!titleQuery || t.includes(titleQuery))
+      && (!kind || (kind === 'vocab') === entryIsVocab(item));
   });
   // 같은 날짜·같은 제목(또는 같은 학습지 id)의 기록이 여러 개면 표시해 정리할 수 있게
   const base = (t) => String(t || '').replace(/ · (다른 기기 버전|이 기기 버전|백업 불러오기 전)$/, '').trim();
@@ -2804,24 +2806,19 @@ function renderShelf() {
   if (!el.querySelector('.shelf-search')) {
     el.innerHTML = `<div class="shelf-head"><h3>학습기록 보관함</h3><button class="mini ghost" data-action="toggle-shelf">닫기</button></div>
       <p class="shelf-note"><span id="archiveStatus" role="status"></span> <button class="mini ghost" data-action="sync-archive">동기화</button></p>
+      <div class="shelf-kinds"></div>
       <div class="shelf-search">
         <input class="f" data-ui="shelfDateQuery" value="${esc(ui.shelfDateQuery)}" placeholder="날짜 검색 · 2026-12 또는 2026-12-09">
         <input class="f" data-ui="shelfTitleQuery" value="${esc(ui.shelfTitleQuery)}" placeholder="주제 검색 · 여행 / 병원 / 뉴스">
       </div>
       <p class="shelf-count"></p><div class="shelf-results"></div>`;
   }
+  // 전체 / 학습지 / 단어 나눠 보기
+  const nVocab = library.filter(entryIsVocab).length;
+  const tab = (v, label, n) => `<button type="button" class="mini${kind === v ? ' on' : ''}" data-action="shelf-kind" data-arg="${v}">${label} <small>${n}</small></button>`;
+  el.querySelector('.shelf-kinds').innerHTML = `<span class="seg">${tab('', '전체', library.length)}${tab('lesson', '학습지', library.length - nVocab)}${tab('vocab', '단어', nVocab)}</span>`;
   el.querySelector('.shelf-count').textContent = `표시 ${filtered.length} / 전체 ${library.length}`;
   el.querySelector('.shelf-results').innerHTML = items;
-  renderVocabMenu();
-}
-// 도구 막대 「단어 학습지」 메뉴: 새로 만들기 + 최근 단어 학습지
-function renderVocabMenu() {
-  const el = $('#vocabMenuList');
-  if (!el) return;
-  const list = library.filter(entryIsVocab).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-  const cur = isVocab() ? reviewSession.id : '';
-  el.innerHTML = `<button class="tb-item" data-action="vocab-new">+ 새 단어 학습지</button>${list.slice(0, 8).map((x) =>
-    `<button class="tb-item${x.id === cur ? ' cur' : ''}" data-action="vocab-open" data-arg="${x.id}">${esc(x.title || '단어 학습지')}<small>${esc((x.date || '').replace(/-/g, '.'))}</small></button>`).join('')}${list.length > 8 ? `<span class="tb-note">나머지 ${list.length - 8}개는 보관함에서</span>` : ''}`;
 }
 function applyUi() {
   const b = document.body;
@@ -3146,6 +3143,11 @@ function handleAction(action, arg) {
     }
     case 'sync-archive':
       syncArchive(true);
+      break;
+    case 'shelf-kind':
+      ui.shelfKind = arg;
+      persist();
+      renderShelf();
       break;
     case 'toggle-shelf': {
       const open = !ui.shelfOpen;
