@@ -1,7 +1,7 @@
 'use strict';
 // 홈 화면 앱용 서비스 워커: 인터넷이 없어도 앱이 열리게 화면 파일을 저장해 둡니다.
 // 항상 네트워크를 먼저 시도하므로 새로 배포한 내용이 바로 반영되고, 실패할 때만 저장본을 씁니다.
-const CACHE = 'zh-notepad-v51'; // 앱을 고치면 version.js의 APP_VERSION·APP_UPDATED와 함께 올림
+const CACHE = 'zh-notepad-v52'; // 앱을 고치면 version.js의 APP_VERSION·APP_UPDATED와 함께 올림
 const SHELL = ['./', './index.html', './home.js', './notice.js', './note.html', './version.js', './config.js', './app.js', './style.css', './manifest.webmanifest', './icon-192.png', './favicon.ico', './favicon-32.png', './guide.html'];
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']; // 구글 글꼴 · SUIT
 

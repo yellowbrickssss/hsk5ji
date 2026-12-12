@@ -540,6 +540,8 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
   padding: 0 8px; font-size: 12px; line-height: 22px; background: #fff;
 }
 .session-stats .chip { font-family: var(--kr); font-size: 12px; font-weight: 500; }
+.hints .chip.used { background: var(--banana-stripe); }
+.hints .chip.used::before { content: '✓'; margin-right: 3px; font-family: var(--kr); font-weight: 700; }
 .wq textarea, .wq .wq-tools, .wq .answer-box, .wq .print-text { margin-left: 42px; width: calc(100% - 42px); }
 .wq-tools { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
 .grade { display: flex; gap: 0; }
@@ -595,6 +597,7 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 /* 모아 복습: 오답이 풀린 문제는 외운 단어처럼 흐리게 (다음에 열 때는 빠짐) */
 .q.is-done .q-q { color: #aaa; text-decoration: line-through; text-decoration-color: var(--banana-line); text-decoration-thickness: 2px; }
 .q.is-done .opts { opacity: .55; }
+.wq.is-done .wq-p, .wq.is-done .q-exp { color: #aaa; }
 .q-result { display: none; margin: 8px 0 0 42px; font-size: 14px; }
 .q.is-checked .q-result { display: block; }
 .q-exp { margin: 4px 0 0; color: #444; font-size: 13px; }
@@ -873,6 +876,7 @@ body:not(.has-server) .server-only { display: none; }
   tr.is-known .hz, tr.is-known .hm { color: var(--ink); }
   .q.is-done .q-q { color: var(--ink); text-decoration: none; }
   .q.is-done .opts { opacity: 1; }
+  .wq.is-done .wq-p, .wq.is-done .q-exp { color: var(--ink); }
 
   /* 화면에서 가려 둔 칸도 출력 시에는 모두 보이게 */
   .hp, .hm { background: none !important; }

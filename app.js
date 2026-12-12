@@ -173,13 +173,14 @@ function normalize(d) {
   };
   const r = d.reading && typeof d.reading === 'object' ? d.reading : {};
   const questions = (fix(r.questions, blank.question) || base.reading.questions).map(fixChoice);
+  const ws = fix(d.writing, blank.writing) || [];
   return {
     meta: Object.assign(base.meta, d.meta || {}),
     review: fix(d.review, blank.word) || [],
     words: fix(d.words, blank.word) || base.words,
     listening: (fix(d.listening, blank.listening) || base.listening).map(fixChoice),
     sentences: fix(d.sentences, blank.sentence) || base.sentences,
-    writing: base.writing.map((w, i) => Object.assign({}, w, (fix(d.writing, blank.writing) || [])[i] || {})),
+    writing: Array.from({ length: Math.max(base.writing.length, ws.length) }, (_, i) => Object.assign({}, base.writing[i] || blank.writing(), ws[i] || {})),
     reading: {
       title: String(r.title ?? ''),
       passage: String(r.passage ?? ''),
@@ -1599,7 +1600,7 @@ function editReading() {
     </div>
     <h3 class="sub-h">문제</h3>
     ${qs}
-    <div class="row-tools">${addBtn('reading.questions', '문제 추가')}</div>`
+    <div class="row-tools">${addBtn('reading.questions', '문제 추가')}${bulkBox('rq', '문제 | A | B | C | D | 정답 | 해설\n(OX 문제는 문제 | | | | | O)')}</div>`
   );
 }
 
@@ -1757,18 +1758,26 @@ function answerBox(w, i) {
     ${mineRow}
   </div>`;
 }
-function studyWriting() {
-  const list = state.writing.map((w, i) => ({ w, i })).filter((x) => has(x.w.prompt));
+// 키워드 칩: 내 답에 이미 쓴 키워드는 ✓ 표시
+function hintChips(w) {
+  if (!has(w.hints)) return '';
+  const mine = normZh(w.mine);
+  return `<div class="hints">${w.hints.split(/[,，、]/).filter(has).map((h) => {
+    const used = has(mine) && mine.includes(normZh(h.trim()));
+    return `<span class="chip zh${used ? ' used' : ''}">${esc(h.trim())}</span>`;
+  }).join('')}</div>`;
+}
+function studyWriting(show = () => true) {
+  const list = state.writing.map((w, i) => ({ w, i })).filter((x) => has(x.w.prompt) && show(x.w));
   if (!list.length) return section('sec-write', '05', '쓰기 유형 훈련', '写作', empty('문제 없음'));
   const marks = { o: '○', t: '△', x: '✕' };
   const items = list
     .map(({ w, i }, n) => {
-      const hints = has(w.hints)
-        ? `<div class="hints">${w.hints.split(/[,，、]/).filter(has).map((h) => `<span class="chip zh">${esc(h.trim())}</span>`).join('')}</div>`
-        : '';
+      const hints = hintChips(w);
       const count = normZh(w.mine).length;
-      return `<div class="wq${w.revealed ? ' is-revealed' : ''}${has(w.mine) && has(w.answer) ? ' has-diff' : ''}">
-        <div class="wq-head"><span class="s-no">W${n + 1}</span><p class="wq-p">${esc(w.label || `쓰기 ${n + 1}`)} · ${esc(w.guide || '')}${w.target ? ` · ${esc(String(w.target))}자 이상` : ''}</p>${w.grade ? `<span class="grade-print">${marks[w.grade]}</span>` : ''}</div>
+      const done = reviewSession?.collect && w.grade === 'o'; // 모아 복습에서 ○로 다시 매긴 쓰기는 흐리게
+      return `<div class="wq${w.revealed ? ' is-revealed' : ''}${has(w.mine) && has(w.answer) ? ' has-diff' : ''}${done ? ' is-done' : ''}">
+        <div class="wq-head"><span class="s-no">W${n + 1}</span><p class="wq-p">${esc(w.label || `쓰기 ${n + 1}`)} · ${esc(w.guide || '')}${w.target ? ` · ${esc(String(w.target))}자 이상` : ''}${w._from ? ` <small class="muted">${esc(w._from.replace(/-/g, '.'))}</small>` : ''}</p>${w.grade ? `<span class="grade-print">${marks[w.grade]}</span>` : ''}</div>
         <p class="q-exp">${esc(w.prompt)}</p>
         ${hints}
         <textarea class="f lined zh" rows="${w.kind === 'essay200' ? 6 : 4}" lang="zh-CN" data-bind="writing.${i}.mine" placeholder="${esc(w.target ? `${w.target}자 이상으로 써 보십시오` : '중국어로 써 보십시오')}">${esc(w.mine)}</textarea>
@@ -1785,17 +1794,17 @@ function studyWriting() {
 }
 function studyReading() {
   const R = state.reading;
-  if (!has(R.passage)) return section('sec-read', '04', '독해 유형 훈련', '阅读', empty('지문 없음'));
   const qs = R.questions
     .map((q, i) => ({ q, i }))
     .filter((x) => has(x.q.q))
     .map(({ q, i }, n) => readingQuestion(q, i, n))
     .join('');
+  if (!has(R.passage) && !qs) return section('sec-read', '04', '독해 유형 훈련', '阅读', empty('지문 없음'));
   return section(
     'sec-read', '04', '독해 유형 훈련', '阅读 · 빈칸 / 배열 / 장문 이해',
     `${has(R.title) ? `<h3 class="r-title zh">${esc(R.title)}</h3>` : ''}
-    <div class="passage zh">${nl2br(R.passage)}</div>
-    <div class="r-tools no-print">${sayBtn('reading.passage', '▶ 지문 듣기')}</div>
+    ${has(R.passage) ? `<div class="passage zh">${nl2br(R.passage)}</div>
+    <div class="r-tools no-print">${sayBtn('reading.passage', '▶ 지문 듣기')}</div>` : ''}
     ${has(R.translation) ? `<div class="trans hm exam-hide"><span class="lbl">해석</span>${nl2br(R.translation)}</div>` : ''}
     ${qs ? `<h3 class="sub-h">문제</h3>${qs}` : ''}`
   );
@@ -1833,6 +1842,7 @@ function collectLesson() {
   lesson.listening = [];
   lesson.sentences = [];
   lesson.reading.questions = [];
+  lesson.writing = [];
   const words = new Map();
   let pool = library.filter((x) => x.lesson);
   // 지금 학습지도 포함: 보관함에 같은 내용이 없으면(아직 보관 안 했거나, 보관한 뒤에 더 적었으면) 지금 내용을 씁니다.
@@ -1881,6 +1891,11 @@ function collectLesson() {
         _from: date, _rtitle: L.reading.title, _passage: L.reading.passage,
       });
     });
+    // 자가평가 ✕·△인 쓰기: 빈 칸으로 다시 써 보고, ○로 매기면 다음부터 빠짐
+    L.writing.forEach((w, i) => {
+      if (!has(w.prompt) || (w.grade !== 'x' && w.grade !== 't')) return;
+      lesson.writing.push({ ...w, mine: '', revealed: false, _grade0: w.grade, _src: [{ id: e.id, path: `writing.${i}` }], _from: date });
+    });
   }
   lesson.words = [...words.values()];
   collectStats = stats;
@@ -1898,7 +1913,8 @@ async function startCollect(view = 'all') {
   if (!(await loadAllEntries())) return;
   const lesson = collectLesson();
   const nWords = lesson.words.filter((w) => !w.known).length;
-  const nWrong = [...lesson.listening, ...lesson.reading.questions].filter((q) => q.wrong).length;
+  const nWrong = [...lesson.listening, ...lesson.reading.questions].filter((q) => q.wrong).length
+    + lesson.writing.filter((w) => w._grade0).length;
   if (!nWords && !nWrong) {
     alert('못 외운 단어도, 틀린 문제도 없습니다!');
     setStatus(syncText);
@@ -1970,6 +1986,15 @@ function writeBackCollected() {
     q._base = q.attempts.length;
     q._wrong0 = q.wrong;
   });
+  // 쓰기: 다시 매긴 자가평가만 원래 기록에 반영 (○면 다음 모아 복습에서 빠짐)
+  state.writing.forEach((w) => {
+    if (!w._grade0 || w.grade === w._grade0 || !w.grade) return;
+    for (const s of w._src || []) {
+      for (const t of [target(s), inDraft(s, (t) => t.prompt === w.prompt)]) if (t) t.grade = w.grade;
+      if (s.id !== DRAFT_SRC) changed.add(s.id);
+    }
+    w._grade0 = w.grade;
+  });
   for (const id of changed) {
     const e = library.find((x) => x.id === id);
     upsertArchive(touched.get(id), id, e.title);
@@ -2002,8 +2027,9 @@ function collectView() {
       toggle + (words.length ? `${wordTools()}${studyWordTable('words', orderedWords(words))}` : empty('못 외운 단어가 없습니다')))
     : '';
   const qs = [...state.listening, ...state.reading.questions];
-  const nWrong = qs.filter((q) => q._wrong0 !== false).length;
-  const doneBefore = qs.length - nWrong; // 열 때 이미 복습이 끝나 있던 오답
+  const ws = state.writing.filter((w) => w._grade0 && has(w.prompt));
+  const nWrong = qs.filter((q) => q._wrong0 !== false).length + ws.length;
+  const doneBefore = qs.filter((q) => q._wrong0 === false).length; // 열 때 이미 복습이 끝나 있던 오답
   const doneToggle = doneBefore && !printing
     ? `<div class="word-tools no-print"><label class="tb-check dark"><input type="checkbox" data-ui="collectDone" data-rerender${ui.collectDone ? ' checked' : ''}> 복습한 오답도 보기 (${doneBefore}개)</label></div>`
     : '';
@@ -2012,7 +2038,8 @@ function collectView() {
   // 전체 / 단어만 / 오답만 전환 (인쇄할 때는 지금 보이는 것만 나감)
   const tab = (v, label, n) => `<button class="mini${view === v ? ' on' : ''}" data-action="collect-view" data-arg="${v}">${label} <small>${n}</small></button>`;
   const filter = printing ? '' : `<div class="word-tools no-print collect-filter"><span class="seg">${tab('all', '전체', all.filter((x) => !x.w._known0).length + nWrong)}${tab('words', '단어만', all.filter((x) => !x.w._known0).length)}${tab('wrong', '오답만', nWrong)}</span></div>`;
-  const qPart = doneToggle + lsec + collectReading();
+  const wsecW = ws.length ? studyWriting((w) => !!w._grade0).replace('<span class="sec-no">05</span>', '<span class="sec-no">04</span>').replace('쓰기 유형 훈련', '쓰기 다시 쓰기').replace('写作 · 100자 서술 + 200자 서술', `写作 · ✕·△ ${ws.length}개`) : '';
+  const qPart = doneToggle + lsec + collectReading() + wsecW;
   const wrongPart = nWrong || ui.collectDone ? qPart : section('sec-listen', '02', '오답', '错题', doneToggle + empty('틀린 문제가 없습니다 · 「학습」에서 정답 확인을 하다 틀리면 여기에 모입니다'));
   return filter + (view === 'wrong' ? wrongPart : view === 'words' ? wsec || section('sec-words', '01', '못 외운 단어', '生词', empty('단어 없음')) : wsec + qPart);
 }
@@ -2551,8 +2578,21 @@ function render() {
 const BULK = {
   words: { fields: ['hanzi', 'pinyin', 'pos', 'meaning', 'example'], make: blank.word, name: '단어' },
   sentences: { fields: ['zh', 'pinyin', 'ko', 'point'], make: blank.sentence, name: '문장' },
+  // 독해 문제: 문제 | A | B | C | D | 정답 | 해설. 보기 없이 정답이 O/X면 OX 문제
+  rq: {
+    path: 'reading.questions', name: '독해 문제', fields: ['q', 'a', 'b', 'c', 'd', 'answer', 'explain'], make: () => ({}),
+    done: (o) => {
+      const q = blank.question();
+      const opts = [o.a, o.b, o.c, o.d].map((x) => String(x ?? '').replace(/^[A-Da-d][.)．、:]\s*/, ''));
+      const ans = String(o.answer ?? '').trim().toUpperCase().replace(/^[○◯]$/, 'O').replace(/^[×✕]$/, 'X');
+      q.q = o.q;
+      q.explain = o.explain;
+      if (!opts.some(has) && (ans === 'O' || ans === 'X')) { q.type = 'ox'; q.answer = ans; } else { q.options = opts; q.answer = /^[ABCD]$/.test(ans) ? ans : ''; }
+      return q;
+    },
+  },
 };
-const HEADER_WORDS = /^(#|no\.?|번호|한자|汉字|단어|병음|拼音|중국어|原文|문장)$/i;
+const HEADER_WORDS = /^(#|no\.?|번호|한자|汉字|단어|병음|拼音|중국어|原文|문장|문제|题目|정답|答案)$/i;
 function bulkApply(key) {
   const cfg = BULK[key];
   const text = $(`#bulk-${key}`).value;
@@ -2570,8 +2610,8 @@ function bulkApply(key) {
     .map((cells) => {
       const o = cfg.make();
       cfg.fields.forEach((f, i) => (o[f] = cells[i] || ''));
-      o.pinyin = numToTone(o.pinyin);
-      return o;
+      if ('pinyin' in o) o.pinyin = numToTone(o.pinyin);
+      return cfg.done ? cfg.done(o) : o;
     });
   if (!rows.length) {
     alert('붙여넣은 내용에서 읽을 줄을 찾지 못했습니다.');
@@ -2594,9 +2634,10 @@ function bulkApply(key) {
     setStatus(`단어 ${fresh.length}개를 추가했습니다${rows.length > fresh.length ? ` · 중복·빈 줄 ${rows.length - fresh.length}개 제외` : ''}`);
     return;
   }
-  const existing = state[key].some((r) => cfg.fields.some((f) => has(r[f])));
+  const path = cfg.path || key;
+  const existing = cfg.path ? getPath(state, path).some((q) => has(q.q)) : state[key].some((r) => cfg.fields.some((f) => has(r[f])));
   if (existing && !confirm(`${cfg.name} 목록을 붙여넣은 ${rows.length}줄로 바꾸시겠습니까?`)) return;
-  state[key] = rows;
+  setPath(state, path, rows);
   if (key === 'words') ui.wordOrder = null;
   persist();
   render();
@@ -3061,6 +3102,10 @@ document.addEventListener('input', (e) => {
       const w = state.writing[i];
       const card = el.closest('.wq');
       card.classList.toggle('has-diff', has(w.mine) && has(w.answer));
+      const cnt = card.querySelector('.hint-s');
+      if (cnt) cnt.textContent = `현재 ${normZh(w.mine).length}자`;
+      const chips = card.querySelector('.hints');
+      if (chips) chips.outerHTML = hintChips(w);
       const box = card.querySelector('.answer-box');
       if (box) box.outerHTML = answerBox(w, i);
     }
