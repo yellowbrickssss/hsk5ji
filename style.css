@@ -624,6 +624,11 @@ body.mode-edit .grade-print { display: none; }
 .key-field .f[readonly] { color: var(--muted); border-bottom-style: dotted; }
 .key-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
 .key-field[hidden], .key-note[hidden] { display: none; }
+/* 서버 접속 질문: 정해 둔 질문을 답 칸 위에 크게 */
+.key-q { margin: 0 0 12px; padding: 8px 10px; border-left: 3px solid var(--banana); background: var(--banana-pale); font-size: 15px; font-weight: 600; color: var(--ink); }
+.key-q[hidden] { display: none; }
+/* 서버가 있는 사이트에서 접속하기 전: 학습지를 가림 (접속 창만 보임) */
+body.locked > :not(dialog) { visibility: hidden; }
 .key-error { min-height: 1.4em; margin: 0 0 8px; font-size: 13px; color: var(--ng); }
 .key-tools { display: flex; justify-content: flex-end; gap: 8px; }
 .key-submit { background: var(--banana); font-weight: 700; padding: 4px 16px; }
@@ -691,6 +696,7 @@ body.serverless .shelf-note { display: none; }
 body:not(.has-server) .server-only { display: none; }
 .rekey { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: center; }
 @media (max-width: 520px) { .rekey { grid-template-columns: 1fr; } }
+.rekey .rekey-question { grid-column: 1 / -1; }
 
 /* ---------- 날짜별 자동 백업 창 ---------- */
 #backupsBody, #sharesBody { padding: 8px 18px; overflow: auto; max-height: calc(100vh - 170px); }

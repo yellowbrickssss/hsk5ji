@@ -1,8 +1,8 @@
 <?php
-// 접속 문구의 해시는 secret.php에 둡니다. 저장소에는 올리지 않습니다.
-//  - 처음 접속할 때 사이트에서 문구를 정하면 data/secret.php가 만들어집니다 (?setup=1).
-//  - 예전 방식대로 api.php 옆에 둔 secret.php도 그대로 쓰입니다 (이쪽이 먼저).
-// 문구를 잊으면 FTP로 data/secret.php를 지우고 다시 접속해 새로 정합니다.
+// 접속 질문과 답의 해시는 secret.php에 둡니다. 저장소에는 올리지 않습니다.
+//  - 처음 접속할 때 사이트에서 질문과 답을 정하면 data/secret.php가 만들어집니다 (?setup=1).
+//  - 예전 방식대로 api.php 옆에 둔 secret.php도, 예전 접속 문구도 그대로 쓰입니다.
+// 답을 잊으면 FTP로 data/secret.php를 지우고 다시 접속해 새로 정합니다.
 // 없거나 형식이 틀리면 읽기·쓰기를 모두 막습니다.
 $keyFile = __DIR__ . '/secret.php';
 $dataKeyFile = __DIR__ . '/data/secret.php';
@@ -72,26 +72,44 @@ $salt = base64_decode((string) ($secret['salt'] ?? ''), true);
 $hash = base64_decode((string) ($secret['hash'] ?? ''), true);
 $iter = (int) ($secret['iter'] ?? 0);
 $configured = is_array($secret) && $salt && $hash && strlen($hash) === 32 && $iter >= 10000;
+// 접속 질문: 질문은 그대로 저장해 접속 창에 보여 주고, 답은 해시만 둡니다.
+// 질문 방식(norm = 1)이면 답의 띄어쓰기·대소문자를 따지지 않습니다. 예전 접속 문구는 글자 그대로 비교.
+$question = is_array($secret) && is_string($secret['question'] ?? null) ? $secret['question'] : '';
+$normKey = !empty($secret['norm']);
+function normAnswer($s) {
+    if (class_exists('Normalizer')) $s = (string) Normalizer::normalize($s, Normalizer::FORM_C);
+    $s = preg_replace('/\s+/u', '', $s) ?? $s;
+    return function_exists('mb_strtolower') ? mb_strtolower($s, 'UTF-8') : strtolower($s);
+}
+function ulen($s) { return function_exists('mb_strlen') ? mb_strlen($s, 'UTF-8') : strlen($s); }
+// 새 질문·답을 받아 secret.php 내용을 만듭니다. 질문 1~100자, 답(정리한 뒤) 2자 이상.
+function secretFromBody($body) {
+    $q = is_object($body) && is_string($body->question ?? null) ? trim($body->question) : '';
+    $a = is_object($body) && is_string($body->key ?? null) ? normAnswer($body->key) : '';
+    if ($q === '' || ulen($q) > 100) failRequest(400, 'Question must be 1-100 characters');
+    if (ulen($a) < 2 || strlen($a) > 1024) failRequest(400, 'Answer must be at least 2 characters');
+    $newSalt = random_bytes(16);
+    $newIter = 100000;
+    $newHash = hash_pbkdf2('sha256', $a, $newSalt, $newIter, 32, true);
+    return "<?php\n// 사이트에서 정한 접속 질문과 답의 해시. 답 자체는 들어 있지 않습니다.\n"
+        . "return ['iter' => $newIter, 'salt' => '" . base64_encode($newSalt) . "', 'hash' => '" . base64_encode($newHash) . "', 'norm' => 1, 'question' => " . var_export($q, true) . "];\n";
+}
+function readBody() {
+    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
+    if ($type !== 'application/json') failRequest(415, 'Expected application/json');
+    return json_decode((string) file_get_contents('php://input', false, null, 0, 4096));
+}
 
-// 처음 설정: 접속 문구가 아직 없을 때만 한 번 정할 수 있습니다.
+// 처음 설정: 접속 질문이 아직 없을 때만 한 번 정할 수 있습니다.
+// GET은 접속 창이 쓸 질문도 알려 줍니다 (질문은 비밀이 아님, 답만 비밀).
 if (isset($_GET['setup'])) {
     if ($method === 'GET') {
-        echo json_encode(['setup' => !$configured]);
+        echo json_encode(['setup' => !$configured, 'question' => $configured ? $question : ''], JSON_UNESCAPED_UNICODE);
         exit;
     }
     if ($configured || is_file($keyFile) || is_file($dataKeyFile)) failRequest(409, 'Already configured');
-    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
-    if ($type !== 'application/json') failRequest(415, 'Expected application/json');
-    $body = json_decode((string) file_get_contents('php://input', false, null, 0, 4096));
-    $phrase = is_object($body) && is_string($body->key ?? null) ? $body->key : '';
-    $len = function_exists('mb_strlen') ? mb_strlen($phrase, 'UTF-8') : strlen($phrase);
-    if ($len < 12 || strlen($phrase) > 1024) failRequest(400, 'Access phrase must be at least 12 characters');
+    $php = secretFromBody(readBody());
     if (!is_writable($dir)) failRequest(500, 'Data directory not writable');
-    $newSalt = random_bytes(16);
-    $newIter = 100000;
-    $newHash = hash_pbkdf2('sha256', $phrase, $newSalt, $newIter, 32, true);
-    $php = "<?php\n// 사이트에서 처음 설정한 접속 문구의 해시. 문구 자체는 들어 있지 않습니다.\n"
-        . "return ['iter' => $newIter, 'salt' => '" . base64_encode($newSalt) . "', 'hash' => '" . base64_encode($newHash) . "'];\n";
     $fh = @fopen($dataKeyFile, 'x'); // 이미 있으면 실패 → 동시에 두 번 설정되지 않음
     if (!$fh) failRequest(409, 'Already configured');
     fwrite($fh, $php);
@@ -103,32 +121,63 @@ if (isset($_GET['setup'])) {
 $shareDir = $dir . '/shares';
 $validCode = function ($c) { return is_string($c) && preg_match('/^[a-z0-9]{7}$/D', $c); };
 
-// 읽기와 쓰기 모두 X-Lesson-Key 헤더(URL 인코딩된 접속 문구)를 확인합니다.
+// 읽기와 쓰기 모두 X-Lesson-Key 헤더(URL 인코딩된 답)를 확인합니다.
 if (!$configured) {
     failRequest(503, 'Access key not configured');
 }
+// 틀린 답: 같은 곳(IP)에서 5번 틀리면 10분 동안 맞는 답도 받지 않습니다 (짧은 답을 마구 넣어 맞히지 못하게).
+$failFile = $dir . '/auth-fails.json';
+$failMax = 5;
+$failLock = 600;
+$who = hash('sha256', (string) ($_SERVER['REMOTE_ADDR'] ?? ''));
+function failState($failFile, $who, $update = null) {
+    $fh = @fopen($failFile, 'c+');
+    if (!$fh) return null;
+    flock($fh, LOCK_EX);
+    $all = json_decode((string) stream_get_contents($fh), true);
+    if (!is_array($all)) $all = [];
+    $now = time();
+    foreach ($all as $k => $v) if (!is_array($v) || (($v['until'] ?? 0) < $now && ($v['at'] ?? 0) < $now - 3600)) unset($all[$k]); // 오래된 기록 정리
+    $mine = $all[$who] ?? ['n' => 0, 'until' => 0, 'at' => 0];
+    if ($update) {
+        $mine = $update($mine, $now);
+        if ($mine === null) unset($all[$who]); else $all[$who] = $mine;
+        ftruncate($fh, 0);
+        rewind($fh);
+        fwrite($fh, json_encode($all));
+    }
+    flock($fh, LOCK_UN);
+    fclose($fh);
+    return $mine;
+}
 $given = rawurldecode((string) ($_SERVER['HTTP_X_LESSON_KEY'] ?? ''));
-if ($given === '' || !hash_equals($hash, hash_pbkdf2('sha256', $given, $salt, $iter, 32, true))) {
+if ($given === '') failRequest(401, 'Incorrect access key');
+$state = failState($failFile, $who);
+if ($state && ($state['until'] ?? 0) > time()) {
+    header('Retry-After: ' . (($state['until'] ?? 0) - time()));
+    failRequest(429, 'Too many wrong answers');
+}
+if (!hash_equals($hash, hash_pbkdf2('sha256', $normKey ? normAnswer($given) : $given, $salt, $iter, 32, true))) {
+    $state = failState($failFile, $who, function ($m, $now) use ($failMax, $failLock) {
+        $n = ($m['n'] ?? 0) + 1;
+        return $n >= $failMax ? ['n' => 0, 'until' => $now + $failLock, 'at' => $now] : ['n' => $n, 'until' => 0, 'at' => $now];
+    });
+    if ($state && ($state['until'] ?? 0) > time()) {
+        header('Retry-After: ' . ($state['until'] - time()));
+        failRequest(429, 'Too many wrong answers');
+    }
+    header('X-Tries-Left: ' . max(0, $failMax - ($state['n'] ?? 0)));
     failRequest(401, 'Incorrect access key');
 }
+if ($state && ($state['n'] ?? 0) > 0) failState($failFile, $who, function () { return null; });
 
-// 접속 문구 바꾸기: 지금 문구로 들어온 상태에서 새 문구를 보내면, 쓰고 있는 secret.php를 새 해시로 바꿉니다.
+// 질문·답 바꾸기: 지금 답으로 들어온 상태에서 새 질문과 답을 보내면, 쓰고 있는 secret.php를 바꿉니다.
 if (isset($_GET['rekey'])) {
     if ($method !== 'POST') failRequest(405, 'Method not allowed');
-    $type = strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '')[0]));
-    if ($type !== 'application/json') failRequest(415, 'Expected application/json');
-    $body = json_decode((string) file_get_contents('php://input', false, null, 0, 4096));
-    $phrase = is_object($body) && is_string($body->key ?? null) ? $body->key : '';
-    $len = function_exists('mb_strlen') ? mb_strlen($phrase, 'UTF-8') : strlen($phrase);
-    if ($len < 12 || strlen($phrase) > 1024) failRequest(400, 'Access phrase must be at least 12 characters');
+    $php = secretFromBody(readBody());
     $target = is_file($keyFile) ? $keyFile : $dataKeyFile; // 예전 방식(api.php 옆 secret.php)이면 그 파일을 바꿈
     $tdir = dirname($target);
     if (!is_writable($tdir) || (is_file($target) && !is_writable($target))) failRequest(500, 'Secret file not writable');
-    $newSalt = random_bytes(16);
-    $newIter = 100000;
-    $newHash = hash_pbkdf2('sha256', $phrase, $newSalt, $newIter, 32, true);
-    $php = "<?php\n// 사이트에서 정한 접속 문구의 해시. 문구 자체는 들어 있지 않습니다.\n"
-        . "return ['iter' => $newIter, 'salt' => '" . base64_encode($newSalt) . "', 'hash' => '" . base64_encode($newHash) . "'];\n";
     $tmp = @tempnam($tdir, '.secret-');
     if ($tmp === false || realpath(dirname($tmp)) !== realpath($tdir)
         || @file_put_contents($tmp, $php) !== strlen($php) || !@rename($tmp, $target)) {

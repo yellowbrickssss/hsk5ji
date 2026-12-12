@@ -714,54 +714,71 @@ const where = () => '서버';
 async function ensureAccess(interactive) {
   return !!accessKey() || (interactive && !!(await requestKey()));
 }
+// 쓰는 도중 답이 틀렸다고 나오면(다른 기기에서 질문·답을 바꿈) 바로 학습지를 가리고 접속 창을 띄웁니다.
 function authLost() {
   forgetKey();
+  if (web) unlock().then(() => startServerSync());
 }
-const authErrorText = () => '접속 키 오류 · 새로고침해서 다시 입력하십시오';
-// 서버 접속 키: 서버의 secret.php에 적힌 무작위 값. 기기마다 한 번 입력하면 기억합니다.
+const authErrorText = () => '접속이 끊겼습니다 · 답을 다시 넣어 주십시오';
+// 접속 답: 기기마다 한 번 넣으면 기억합니다.
 const keyKey = CONFIG.storageKey + '.key';
 function accessKey() {
   try { return localStorage.getItem(keyKey) || ''; } catch (e) { return ''; }
 }
-// 접속 창을 띄워 문구를 받고, 서버에서 맞는지 확인한 뒤에만 기억합니다.
+// 접속 창: 서버에 정해 둔 질문을 보여 주고 답을 받아, 서버에서 맞는지 확인한 뒤에만 기억합니다.
+// 서버가 있는 사이트에서는 접속해야 쓸 수 있으므로 「나중에」가 없습니다 (Esc로도 안 닫힘).
 // 일반 로그인 칸이라 브라우저 비밀번호 관리자가 저장·자동 채우기를 해 줍니다.
 let keyPrompt = null;
+// 서버 응답 → 사람이 읽을 말 (틀린 답: 남은 기회 / 5번 틀림: 잠긴 시간)
+function keyFailText(res) {
+  if (res.status === 429) {
+    const min = Math.max(1, Math.ceil(Number(res.headers.get('Retry-After') || 600) / 60));
+    return `5번 틀려서 잠겼습니다. ${min}분 뒤에 다시 해 주십시오.`;
+  }
+  const left = res.headers.get('X-Tries-Left');
+  return left !== null ? `답이 맞지 않습니다 · 남은 기회 ${left}번` : '답이 맞지 않습니다.';
+}
 function requestKey() {
   if (keyPrompt) return keyPrompt;
   const dlg = $('#keyDialog');
   if (!dlg || typeof dlg.showModal !== 'function') return Promise.resolve('');
   keyPrompt = new Promise((resolve) => {
-    const form = $('#keyForm'), input = $('#keyInput'), err = $('#keyError'), cancel = $('#keyCancel');
+    const form = $('#keyForm'), input = $('#keyInput'), err = $('#keyError');
     const done = (k) => {
       form.removeEventListener('submit', onSubmit);
-      cancel.removeEventListener('click', onCancel);
       dlg.removeEventListener('cancel', onCancel);
       if (dlg.open) dlg.close();
       keyPrompt = null;
       resolve(k);
     };
-    const onCancel = (e) => { e.preventDefault(); done(''); };
+    const onCancel = (e) => e.preventDefault();
     const title = $('#keyTitle'), submit = form.querySelector('.key-submit'), confirmRow = $('#keyConfirmRow'), confirmIn = $('#keyConfirm'), note = $('#keyNote');
+    const qShow = $('#keyQuestion'), qRow = $('#keyQRow'), qIn = $('#keyQ'), label = $('#keyLabel');
     let setup = false;
-    // 처음 설정: 서버에 아직 접속 문구가 없으면 여기서 정합니다 (FTP로 파일만 올린 직후)
-    const setMode = (on) => {
+    // 처음 설정: 서버에 아직 질문이 없으면 여기서 정합니다 (FTP로 파일만 올린 직후)
+    const setMode = (on, question = '') => {
       setup = on;
       title.textContent = on ? '처음 설정' : '서버 접속';
       submit.textContent = on ? '설정하기' : '접속';
-      confirmRow.hidden = note.hidden = !on;
+      confirmRow.hidden = note.hidden = qRow.hidden = !on;
+      qShow.hidden = on || !question;
+      qShow.textContent = question;
+      label.textContent = on || question ? '답' : '접속 문구(비밀번호)'; // 질문이 없으면 예전 방식 접속 문구
       input.autocomplete = on ? 'new-password' : 'current-password';
     };
     const onSubmit = async (e) => {
       e.preventDefault();
       const k = input.value;
-      if (!k) return;
+      if (!k.trim()) return;
       if (setup) {
-        if ([...k].length < 12) { err.textContent = '12자 이상으로 정해 주십시오.'; input.focus(); return; }
-        if (confirmIn.value !== k) { err.textContent = '두 번 입력한 문구가 다릅니다.'; confirmIn.select(); return; }
+        const q = qIn.value.trim();
+        if (!q) { err.textContent = '질문을 적어 주십시오.'; qIn.focus(); return; }
+        if ([...k.trim()].length < 2) { err.textContent = '답은 2자 이상으로 정해 주십시오.'; input.focus(); return; }
+        if (confirmIn.value !== k) { err.textContent = '두 번 입력한 답이 다릅니다.'; confirmIn.select(); return; }
         err.textContent = '설정 중…';
         try {
-          const res = await fetch('./api.php?setup=1', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k }) });
-          if (res.status === 409) { setMode(false); err.textContent = '이미 설정되어 있습니다. 정해 둔 문구로 접속하십시오.'; return; }
+          const res = await fetch('./api.php?setup=1', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, key: k }) });
+          if (res.status === 409) { loadQuestion(); err.textContent = '이미 설정되어 있습니다. 정해 둔 답으로 접속하십시오.'; return; }
           if (!res.ok) { err.textContent = res.status === 500 ? '서버의 data 폴더에 쓸 수 없습니다. 폴더 권한을 확인해 주십시오.' : '설정하지 못했습니다. 잠시 뒤 다시 시도해 주십시오.'; return; }
         } catch (_) { err.textContent = '서버에 연결할 수 없습니다.'; return; }
         try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
@@ -770,10 +787,10 @@ function requestKey() {
       }
       err.textContent = '확인 중…';
       try {
-        const res = await fetch('./api.php', { cache: 'no-store', headers: { 'X-Lesson-Key': encodeURIComponent(k) } });
-        if (res.status === 401) { err.textContent = '문구가 맞지 않습니다.'; input.select(); return; }
+        const res = await fetch('./api.php?settings=1', { cache: 'no-store', headers: { 'X-Lesson-Key': encodeURIComponent(k) } });
+        if (res.status === 401 || res.status === 429) { err.textContent = keyFailText(res); input.select(); return; }
         if (!res.ok) {
-          if (res.status === 503) { setMode(true); err.textContent = '아직 접속 문구(비밀번호)가 없습니다. 새로 정해 주십시오.'; return; }
+          if (res.status === 503) { setMode(true); err.textContent = '아직 접속 질문이 없습니다. 새로 정해 주십시오.'; return; }
           err.textContent = '서버 오류입니다. 잠시 뒤 다시 시도해 주십시오.';
           return;
         }
@@ -781,16 +798,41 @@ function requestKey() {
       try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
       done(k);
     };
+    const loadQuestion = () => fetch('./api.php?setup=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+      .then((j) => { if (j) setMode(!!j.setup, j.question || ''); }).catch(() => {});
     err.textContent = '';
+    input.value = confirmIn.value = '';
     setMode(false);
-    fetch('./api.php?setup=1', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).then((j) => { if (j && j.setup) setMode(true); }).catch(() => {});
+    loadQuestion();
     form.addEventListener('submit', onSubmit);
-    cancel.addEventListener('click', onCancel);
     dlg.addEventListener('cancel', onCancel);
     dlg.showModal();
     input.focus();
   });
   return keyPrompt;
+}
+// 서버가 있는 사이트: 기억한 답이 맞는지 먼저 확인하고, 없거나 틀리면 학습지를 가린 채 접속 창을 띄웁니다.
+// 인터넷이 끊겨 확인할 수 없을 때만 기억한 답으로 그냥 엽니다 (이 기기에 있는 기록).
+let unlocking = null;
+function unlock() {
+  if (unlocking) return unlocking;
+  unlocking = (async () => {
+    let k = accessKey();
+    if (k) {
+      try {
+        const res = await fetch('./api.php?settings=1', { cache: 'no-store', headers: { 'X-Lesson-Key': encodeURIComponent(k) } });
+        if (res.status === 401) { forgetKey(); k = ''; }
+        else if (res.status === 429 || res.status === 503) k = '';
+      } catch (_) { /* 오프라인 */ }
+    }
+    if (!k) {
+      document.body.classList.add('locked');
+      await requestKey();
+      document.body.classList.remove('locked');
+    }
+    unlocking = null;
+  })();
+  return unlocking;
 }
 function forgetKey() {
   try { localStorage.removeItem(keyKey); } catch (e) { /* 저장소 사용 불가 */ }
@@ -924,7 +966,12 @@ async function syncArchive(interactive = false) {
   if (!web || !navigator.onLine) { status('오프라인 · 이 기기에만 저장됨'); return; }
   archiveBusy = true;
   try {
-    if (!(await ensureAccess(interactive))) { status('동기화하려면 접속 문구(비밀번호)가 필요합니다.'); return; }
+    // 단어 학습지를 열어 둔 동안에는 학습지 동기화(접속 창을 띄우는 쪽)가 쉬므로, 여기서 접속 문구를 묻습니다.
+    if (!(await ensureAccess(interactive || isVocab()))) {
+      status('동기화하려면 접속 문구(비밀번호)가 필요합니다.');
+      if (isVocab()) setStatus(syncText = '단어 학습지 · 접속 문구가 없어 동기화 안 됨 · 이 기기에만 저장');
+      return;
+    }
     status('보관함 동기화 중');
     await refreshOpenVocab(); // 올리기 전에: 열어 둔 단어 학습지가 다른 기기에서 바뀌었는지
     do {
@@ -960,9 +1007,13 @@ async function syncArchive(interactive = false) {
       persist(); renderShelf();
     } while (archivePending.size);
     status(`보관함 ${where()} 동기화됨`);
+    if (isVocab()) setStatus(syncText = vocabText);
   } catch (err) {
     if (err.status === 401) authLost();
     status(err.status === 401 ? authErrorText() : '보관함 동기화 실패 · 로컬 기록을 유지합니다.');
+    if (isVocab()) {
+      setStatus(syncText = '단어 학습지 · 동기화 실패 · 이 기기에만 저장');
+    }
   } finally { archiveBusy = false; }
 }
 
@@ -1259,35 +1310,46 @@ function needBackupBar() {
 
 /* ========================= 발음 (TTS) ========================= */
 // 안드로이드 크롬은 cancel() 바로 뒤의 speak()를 삼킬 때가 있어, 읽는 중일 때만 멈추고 잠깐 뒤에 읽습니다.
-// 소리를 낼 수 없는 경우(중국어 음성이 없는 기기 · 지원하지 않는 브라우저)는 알림창으로 한 번 알려 줍니다.
+// 음성 목록은 늦게 채워지는 일이 많아(안드로이드), 비어 있으면 voiceschanged를 1.5초까지 기다립니다.
+// 기기 언어와 상관없이 중국어 음성을 직접 고릅니다: 기기 안에 받아 둔 음성(localService)을 먼저.
+// 소리를 낼 수 없으면 알림창으로 한 번 알려 주고, 원인을 찾을 수 있게 음성 목록 요약을 덧붙입니다.
 const zhVoice = () => {
-  const vs = speechSynthesis.getVoices();
-  return vs.find((x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang)) || vs.find((x) => /^(zh|cmn)\b/i.test(x.lang));
+  const vs = speechSynthesis.getVoices().filter((x) => /^(zh|cmn)\b/i.test(x.lang));
+  const mainland = (x) => /^(zh|cmn)[-_](CN|Hans)/i.test(x.lang);
+  return vs.find((x) => mainland(x) && x.localService) || vs.find(mainland) || vs.find((x) => x.localService) || vs[0];
 };
-const noVoiceText = '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n기기 설정 → 글자 읽어주기(TTS)에서 기본 엔진을 Google로 바꾸고, 중국어 음성 데이터를 받아 주십시오.';
+const noVoiceText = '이 기기에서 중국어 발음을 재생하지 못했습니다.\n\n기기 설정 → 글자 읽어주기(TTS)에서 기본 엔진을 Google로 바꾸고, 중국어 음성 데이터를 받아 주십시오. 받은 뒤에는 브라우저를 완전히 닫았다가(최근 앱에서 밀어서 종료) 다시 열어 주십시오.';
 let ttsWarned = false;
-function ttsWarn(msg) {
+function ttsWarn(msg, why = '') {
   if (ttsWarned) return;
   ttsWarned = true;
-  alert(msg);
+  const vs = 'speechSynthesis' in window ? speechSynthesis.getVoices() : [];
+  const zh = vs.filter((x) => /^(zh|cmn)\b/i.test(x.lang));
+  alert(`${msg}\n\n[확인용] 음성 ${vs.length}개 · 중국어 ${zh.length}개${zh.length ? ` (${zh.slice(0, 3).map((x) => x.lang + (x.localService ? '' : ' 온라인')).join(', ')})` : ''}${why ? ` · ${why}` : ''}`);
 }
-function speak(text) {
+const voicesReady = () => new Promise((resolve) => {
+  if (speechSynthesis.getVoices().length) return resolve();
+  const t = setTimeout(resolve, 1500);
+  speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); resolve(); }, { once: true });
+});
+async function speak(text) {
   if (!has(text)) return;
   if (!('speechSynthesis' in window)) { ttsWarn('이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n크롬에서 열어 주십시오.'); return; }
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (busy) speechSynthesis.cancel();
+  await voicesReady();
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
   u.rate = 0.9;
   const v = zhVoice();
-  if (v) u.voice = v;
+  if (v) { u.voice = v; u.lang = v.lang; }
   let started = false;
   u.onstart = u.onend = () => { started = true; };
-  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') ttsWarn(noVoiceText); };
+  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') ttsWarn(noVoiceText, `오류 ${e.error}`); };
   setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
   // 오류도 없이 조용히 넘어가는 기기가 있어, 3초 안에 읽기 시작하지 않으면 알려 줍니다.
-  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText); }, 3000);
-  if (!v && speechSynthesis.getVoices().length) ttsWarn(noVoiceText);
+  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText, '응답 없음'); }, 3000);
+  if (!v) ttsWarn(noVoiceText, '중국어 음성 없음');
 }
 // 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
 // 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
@@ -2310,34 +2372,36 @@ function renderSettings() {
     <section><h4>포인트 색</h4><div class="swatches">${sw}${custom}</div></section>
     <section><h4>디데이</h4>${dd}<button type="button" class="mini" data-action="set-add" data-arg="ddays">+ 디데이</button></section>
     <section><h4>대사 · 인용</h4>${qs}<button type="button" class="mini" data-action="set-add" data-arg="quotes">+ 문구</button></section>
-    ${web ? `<section><h4>접속 문구(비밀번호)</h4><form class="rekey" id="rekeyForm" action="#" autocomplete="on">
+    ${web ? `<section><h4>접속 질문 · 답</h4><form class="rekey rekey-q" id="rekeyForm" action="#" autocomplete="on">
       <input type="text" name="username" autocomplete="username" value="我的中文本" hidden readonly>
-      <input class="f" type="password" id="rekeyNew" autocomplete="new-password" placeholder="새 문구 (12자 이상)">
-      <input class="f" type="password" id="rekeyConfirm" autocomplete="new-password" placeholder="한 번 더">
+      <input class="f rekey-question" type="text" id="rekeyQ" maxlength="100" placeholder="새 질문 (예: 처음 키운 강아지 이름은?)" autocomplete="off">
+      <input class="f" type="password" id="rekeyNew" autocomplete="new-password" placeholder="새 답">
+      <input class="f" type="password" id="rekeyConfirm" autocomplete="new-password" placeholder="답 한 번 더">
       <button type="submit" class="mini">바꾸기</button></form>
-      <p class="set-ver" id="rekeyMsg">바꾸면 다른 기기에서는 새 문구로 다시 접속합니다.</p></section>` : ''}
+      <p class="set-ver" id="rekeyMsg">바꾸면 다른 기기에서는 새 질문이 뜨고, 새 답으로 다시 접속합니다.</p></section>` : ''}
     <section><h4>앱 버전</h4><p class="set-ver">${APP_VERSION} · 최근 수정 ${APP_UPDATED} · 기기마다 이 값이 같으면 같은 버전입니다</p>
       <p class="set-ver">버그 제보: <a href="mailto:yaobuyao@hsk5ji.study">yaobuyao@hsk5ji.study</a></p>
       <button type="button" class="mini" data-action="app-refresh">최신 버전으로 새로 고침</button></section>`;
 }
-// 접속 문구 바꾸기 (서버가 있을 때만): 지금 문구로 확인받고 새 문구를 저장합니다.
+// 접속 질문·답 바꾸기 (서버가 있을 때만): 지금 답으로 확인받고 새 질문과 답을 저장합니다.
 document.addEventListener('submit', async (e) => {
   if (e.target.id !== 'rekeyForm') return;
   e.preventDefault();
-  const k = $('#rekeyNew').value, msg = $('#rekeyMsg');
-  if ([...k].length < 12) { msg.textContent = '12자 이상으로 정해 주십시오.'; $('#rekeyNew').focus(); return; }
-  if ($('#rekeyConfirm').value !== k) { msg.textContent = '두 번 입력한 문구가 다릅니다.'; $('#rekeyConfirm').select(); return; }
+  const q = $('#rekeyQ').value.trim(), k = $('#rekeyNew').value, msg = $('#rekeyMsg');
+  if (!q) { msg.textContent = '질문을 적어 주십시오.'; $('#rekeyQ').focus(); return; }
+  if ([...k.trim()].length < 2) { msg.textContent = '답은 2자 이상으로 정해 주십시오.'; $('#rekeyNew').focus(); return; }
+  if ($('#rekeyConfirm').value !== k) { msg.textContent = '두 번 입력한 답이 다릅니다.'; $('#rekeyConfirm').select(); return; }
   if (!(await ensureAccess(true))) return;
   msg.textContent = '바꾸는 중…';
   try {
     const res = await fetch('./api.php?rekey=1', { method: 'POST', cache: 'no-store', redirect: 'error',
-      headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()), 'Content-Type': 'application/json' }, body: JSON.stringify({ key: k }) });
+      headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()), 'Content-Type': 'application/json' }, body: JSON.stringify({ question: q, key: k }) });
     if (res.status === 401) { authLost(); msg.textContent = authErrorText(); return; }
-    if (!res.ok) { msg.textContent = res.status === 500 ? '서버에 새 문구를 저장할 수 없습니다. secret.php 쓰기 권한을 확인해 주십시오.' : '바꾸지 못했습니다. 잠시 뒤 다시 시도해 주십시오.'; return; }
+    if (!res.ok) { msg.textContent = res.status === 500 ? '서버에 새 질문을 저장할 수 없습니다. secret.php 쓰기 권한을 확인해 주십시오.' : '바꾸지 못했습니다. 잠시 뒤 다시 시도해 주십시오.'; return; }
   } catch (_) { msg.textContent = '서버에 연결할 수 없습니다.'; return; }
   try { localStorage.setItem(keyKey, k); } catch (_) { /* 저장소 사용 불가 */ }
-  $('#rekeyNew').value = $('#rekeyConfirm').value = '';
-  msg.textContent = '접속 문구(비밀번호)를 바꿨습니다. 다른 기기에서는 새 문구로 다시 접속하십시오.';
+  $('#rekeyQ').value = $('#rekeyNew').value = $('#rekeyConfirm').value = '';
+  msg.textContent = '질문과 답을 바꿨습니다. 다른 기기에서는 새 질문에 새 답으로 다시 접속합니다.';
 });
 function updateFooter() {
   $('#footText').textContent = `我的中文本 · ${(state.meta.date || '').replace(/-/g, '.')}${has(state.meta.title) ? ' · ' + state.meta.title : ''}`;
@@ -3065,6 +3129,8 @@ function runStartAction() {
   if (act) handleAction(act[0], act[1]);
 }
 window.addEventListener('hashchange', runStartAction);
+// 서버가 있는 사이트인데 이 기기에 답이 없으면, 확인이 끝나기 전에도 학습지를 가려 둡니다 (잠깐 보였다 사라지지 않게).
+try { if (!SHARE && onHttp && localStorage.getItem(serverKey) === '1' && !accessKey()) document.body.classList.add('locked'); } catch (e) { /* 저장소 사용 불가 */ }
 restore();
 applyTheme();
 renderDday();
@@ -3078,9 +3144,9 @@ else probeServer().then((ok) => {
     backend = 'php';
     web = true;
     document.body.classList.add('has-server');
-    startServerSync();
-    return;
+    return unlock().then(startServerSync);
   }
+  document.body.classList.remove('locked');
   if (adoptMarks()) applyMarks(state); // 서버 없이 쓰는 경우: 이 기기 기록으로 바로 정리
   render(); // 백업 알림
   document.body.classList.add('serverless');

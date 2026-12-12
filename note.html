@@ -119,19 +119,20 @@
 <dialog class="key-dialog no-print" id="keyDialog" aria-labelledby="keyTitle">
   <form id="keyForm" action="#" autocomplete="on">
     <h3 id="keyTitle">서버 접속</h3>
-    <label class="key-field">아이디
-      <input class="f" type="text" name="username" autocomplete="username" value="我的中文本" readonly>
+    <input type="text" name="username" autocomplete="username" value="我的中文本" hidden readonly>
+    <p class="key-q" id="keyQuestion" hidden></p>
+    <label class="key-field" id="keyQRow" hidden>질문
+      <input class="f" type="text" id="keyQ" maxlength="100" placeholder="예: 처음 키운 강아지 이름은?" autocomplete="off">
     </label>
-    <label class="key-field">접속 문구(비밀번호)
+    <label class="key-field"><span id="keyLabel">답</span>
       <input class="f" type="password" name="password" id="keyInput" autocomplete="current-password" required>
     </label>
-    <label class="key-field" id="keyConfirmRow" hidden>한 번 더
+    <label class="key-field" id="keyConfirmRow" hidden>답 한 번 더
       <input class="f" type="password" id="keyConfirm" autocomplete="new-password">
     </label>
-    <p class="key-note" id="keyNote" hidden>처음 접속하셨습니다. 이 사이트에서 쓸 접속 문구(비밀번호)를 정해 주십시오 (12자 이상). 다른 기기에서도 이 문구로 들어옵니다.</p>
+    <p class="key-note" id="keyNote" hidden>처음 접속하셨습니다. 나만 아는 질문과 답을 정해 주십시오. 다른 기기에서는 이 질문이 뜨고, 답을 넣으면 들어옵니다. 답은 띄어쓰기·대소문자를 따지지 않습니다.</p>
     <p class="key-error" id="keyError" role="alert"></p>
     <div class="key-tools">
-      <button type="button" class="mini ghost" id="keyCancel">나중에</button>
       <button type="submit" class="mini key-submit">접속</button>
     </div>
   </form>
