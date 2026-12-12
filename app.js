@@ -1048,6 +1048,7 @@ async function syncArchive(interactive = false) {
     }
     status('보관함 동기화 중');
     await refreshOpenVocab(); // 올리기 전에: 열어 둔 단어 학습지가 다른 기기에서 바뀌었는지
+    await refreshOpenArchive(); // 보관함에서 연 학습지(AI 문제·프리노트 등)도 같은 방법으로
     do {
       const sent = new Map(), add = [], remove = [];
       let bytes = 0;
@@ -1078,6 +1079,10 @@ async function syncArchive(interactive = false) {
         const m = data.library.find((x) => x.id === reviewSession.id);
         if (m && m.savedAt === library.find((x) => x.id === reviewSession.id)?.savedAt) reviewSession.loadedAt = m.savedAt;
       }
+      if (isArchiveEdit()) {
+        const m = data.library.find((x) => x.id === session.archiveId);
+        if (m && m.savedAt === library.find((x) => x.id === session.archiveId)?.savedAt) session.loadedAt = m.savedAt;
+      }
       persist(); renderShelf();
     } while (archivePending.size);
     status(`보관함 ${where()} 동기화됨`);
@@ -1091,6 +1096,40 @@ async function syncArchive(interactive = false) {
   } finally { archiveBusy = false; }
 }
 
+// 보관함에서 연 학습지: 다른 기기가 그 기록을 고쳤으면 (예: 휴대폰에서 AI 문제 학습지에 넣기) 서버 내용으로 바꿔 끼움.
+// 이 기기에서 고친 게 아직 안 올라갔으면 「이 기기 버전」으로 따로 남김. session.loadedAt = 마지막으로 본 서버 버전
+const isArchiveEdit = () => !isReviewing() && session.source === 'archive' && !!session.archiveId;
+async function refreshOpenArchive() {
+  if (!isArchiveEdit()) return;
+  const id = session.archiveId;
+  const data = await api({ add: [], remove: [], get: [id] }, 'archive');
+  const meta = data.library.find((m) => m.id === id);
+  const server = (data.entries || []).find((e) => e.id === id);
+  if (!isArchiveEdit() || session.archiveId !== id || !meta || !server?.lesson) return;
+  const local = library.find((x) => x.id === id);
+  if (meta.savedAt === session.loadedAt || (archivePending.get(id) && (local?.savedAt === meta.savedAt || !session.loadedAt))) {
+    session.loadedAt = meta.savedAt;
+    return;
+  }
+  const incoming = normalize(server.lesson);
+  if (fingerprint(incoming) !== fingerprint(state)) {
+    const edited = archivePending.has(id) || fingerprint(state) !== session.archivedFp;
+    clearTimeout(archiveTimer);
+    library = library.filter((x) => x.id !== id);
+    if (edited) backupLesson(state, '이 기기 버전');
+    state = incoming;
+    observed = JSON.stringify(state);
+    ui.wordOrder = null;
+    setStatus(edited ? '다른 기기에서 고친 내용으로 바꿨습니다 · 이 기기에서 고친 것은 보관함에 「이 기기 버전」으로 남김' : '다른 기기에서 고친 내용을 받아 왔습니다');
+    render();
+  }
+  archivePending.delete(id);
+  library = [server, ...library.filter((x) => x.id !== id)].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  session.loadedAt = meta.savedAt;
+  session.archivedFp = fingerprint(state);
+  persist();
+  renderShelf();
+}
 // 단어 학습지를 열어 둔 채 다른 기기에서 고치면 이 기기 화면은 예전 내용 그대로 남고, 그대로 올리면 서버의 새 내용을 덮어씁니다.
 // 그래서 보관함에 올리기 전에 먼저 서버 쪽을 봅니다. 이 기기가 마지막으로 본 버전(reviewSession.loadedAt) 뒤에
 // 다른 기기가 고쳤으면 서버 내용으로 바꿔 끼우고, 이 기기에서 고친 것이 있으면 「이 기기 버전」으로 보관함에 따로 남깁니다.
@@ -2862,7 +2901,7 @@ async function openArchive(id, mode = 'edit') {
   reviewSession = null;
   state = normalize(item.lesson);
   observed = JSON.stringify(state);
-  session = { source: 'archive', label: '보관 기록 편집', syncable: false, archiveId: item.id, archivedFp: fingerprint(state) };
+  session = { source: 'archive', label: '보관 기록 편집', syncable: false, archiveId: item.id, archivedFp: fingerprint(state), loadedAt: archivePending.has(item.id) ? '' : item.savedAt };
   ui.mode = mode;
   ui.wordOrder = null;
   baseAt = null;
@@ -4036,6 +4075,9 @@ function genInsert(L, it) {
 // 오늘 AI 문제 학습지를 고침 (fn(L)): 열려 있으면 그 화면을, 아니면 보관함의 오늘 것을 (없으면 새로 만듦). 지금 열린 학습지는 그대로. → 제목
 async function intoAiLesson(fn) {
   const day = today();
+  if (web && isArchiveEdit() && state.meta.ai) { // 열어 둔 AI 학습지가 다른 기기에서 바뀌었을 수 있음: 먼저 최신으로
+    if (archivePending.size) await syncArchive(); else await refreshOpenArchive().catch(() => {});
+  }
   if (!isReviewing() && state.meta.ai && state.meta.date === day) {
     fn(state);
     saveToLibrary(true, true);
@@ -5338,7 +5380,7 @@ function startServerSync() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       planSync(0);
-      if (ui.shelfOpen || isVocab()) syncArchive();
+      if (ui.shelfOpen || isVocab() || isArchiveEdit()) syncArchive();
       syncSettings();
       syncMarks();
       if (needDayBar() && !document.querySelector('.day-bar')) render();
