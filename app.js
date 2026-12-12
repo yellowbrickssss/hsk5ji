@@ -1341,27 +1341,39 @@ function zhOnly(text) {
     .replace(new RegExp(`[${HANGUL}][^\\u3400-\\u9FFF]*`, 'g'), ' ')
     .replace(/\s+/g, ' ').trim();
 }
-async function speak(raw) {
+// 첫 시도가 실패하면(엔진이 막 깨어나는 중이거나 음성 목록이 아직 덜 찬 경우가 많음) 조용히 한 번 더 해 보고,
+// 그래도 안 될 때만 알림창을 띄웁니다. 다른 ▶를 눌러 바뀐 경우(speakGen)는 알리지 않습니다.
+let speakGen = 0;
+const waitVoices = (ms) => new Promise((resolve) => {
+  const t = setTimeout(resolve, ms);
+  speechSynthesis.addEventListener('voiceschanged', () => { clearTimeout(t); resolve(); }, { once: true });
+});
+async function speak(raw, retry = false) {
   const text = zhOnly(raw);
   if (!has(text)) return;
   if (!('speechSynthesis' in window)) { ttsWarn('이 브라우저는 발음 듣기를 지원하지 않습니다.\n\n크롬에서 열어 주십시오.'); return; }
+  const gen = retry ? speakGen : ++speakGen;
   const busy = speechSynthesis.speaking || speechSynthesis.pending;
   if (busy) speechSynthesis.cancel();
   await voicesReady();
+  if (gen !== speakGen) return;
+  const v = zhVoice();
+  const again = async (why) => {
+    if (gen !== speakGen) return;
+    if (!retry) { await waitVoices(2000); if (gen === speakGen) speak(raw, true); }
+    else ttsWarn(noVoiceText, why);
+  };
+  if (!v && speechSynthesis.getVoices().length) { again('중국어 음성 없음'); return; } // 목록에 중국어가 아직 없음 → 잠깐 뒤 다시
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'zh-CN';
   u.rate = 0.9;
-  const v = zhVoice();
   if (v) { u.voice = v; u.lang = v.lang; }
   let started = false;
   u.onstart = u.onend = () => { started = true; };
-  u.onerror = (e) => { if (e.error !== 'interrupted' && e.error !== 'canceled') ttsWarn(noVoiceText, `오류 ${e.error}`); };
+  u.onerror = (e) => { if (!started && e.error !== 'interrupted' && e.error !== 'canceled') again(`오류 ${e.error}`); };
   setTimeout(() => { speechSynthesis.resume(); speechSynthesis.speak(u); }, busy ? 80 : 0);
-  // 오류도 없이 조용히 넘어가는 기기가 있어, 10초가 지나도 읽기 시작하지 않으면 알려 줍니다
-  // (처음 한 번은 음성 엔진이 준비되느라 몇 초 걸리므로 넉넉히 기다림).
-  setTimeout(() => { if (!started && !speechSynthesis.speaking) ttsWarn(noVoiceText, '응답 없음'); }, 10000);
-  // 음성 목록이 있는데 중국어가 하나도 없을 때만 바로 알립니다 (목록이 아직 비어 있으면 판단하지 않음).
-  if (!v && speechSynthesis.getVoices().length) ttsWarn(noVoiceText, '중국어 음성 없음');
+  // 오류도 없이 조용히 넘어가는 기기가 있어, 10초가 지나도 읽기 시작하지 않으면 한 번 더 해 보고 알립니다.
+  setTimeout(() => { if (!started && !speechSynthesis.speaking) again('응답 없음'); }, 10000);
 }
 // 예문 속 그 단어에 형광펜 표시 (TTS 성조가 틀릴 때 눈으로 확인하도록).
 // 한자 칸이 「打算/计划」, 「(一)点儿」처럼 적혀 있어도 예문에 실제로 나온 쪽을 찾아 칠합니다.
