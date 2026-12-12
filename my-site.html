@@ -38,6 +38,7 @@
         <a href="#get">앱 파일 받기</a>
         <a href="#netlify">넷리파이 (기본)</a>
         <a href="#php">PHP 호스팅 (숙련자)</a>
+        <a href="#ai">AI 학습 도우미</a>
       </nav>
     </header>
 
@@ -79,6 +80,24 @@
           <li><b>답을 잊었을 때</b>: FTP로 <code>data/secret.php</code>를 지우고 주소를 다시 열면 새로 정할 수 있습니다. 기록은 그대로 유지됩니다.</li>
           <li><b>안 될 때</b>: 「data 폴더에 쓸 수 없습니다」가 뜨면 FTP에서 <code>data</code> 폴더 권한을 755(또는 777)로 바꿔 봅니다.</li>
         </ul>
+      </section>
+
+      <section class="sec" id="ai">
+        <h2 class="sec-h"><span class="sec-no">AI</span><span class="sec-t">AI 학습 도우미</span><span class="sec-sub">PHP 호스팅 · 선택</span></h2>
+        <p>내 Gemini API 키를 넣으면 쓰기 첨삭·모범답안, 지문 문장 풀이, 답지 없는 문항 풀이, 문제 만들기(연필 버튼), Gemini 음성 읽어 주기가 켜집니다. 코드는 고치지 않아도 됩니다.</p>
+        <ol class="steps">
+          <li><b>키 받기</b>: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>에 구글 계정으로 로그인해 <b>API 키 만들기</b>를 누르고, 생긴 키(<code>AIza…</code>)를 복사합니다.</li>
+          <li><b>키 넣기</b>: 내 사이트의 학습지에서 <b>설정 → AI 도우미 (Gemini)</b>에 붙여 넣고 저장합니다. 「저장했습니다 · 모델 이름」이 나오면 끝입니다.</li>
+          <li><b>음성</b>: 같은 칸의 <b>읽어 주기</b>에서 Gemini 음성을 고르면 지문 · 단어 전체 듣기 · 듣기 대본을 Gemini 목소리로 읽습니다.</li>
+        </ol>
+        <div class="guide-warn"><b>키는 비밀번호와 같습니다.</b> 내 서버의 <code>data</code> 폴더에만 저장되고 브라우저로는 보내지 않습니다. 새어 나간 것 같으면 AI Studio에서 지우고 새로 만드십시오.</div>
+        <ul>
+          <li><b>무료 키</b>: 글 기능은 하루 수십 번, Gemini 음성은 하루 10번 안팎에서 막힐 수 있습니다. 보낸 글은 Google이 제품 개선에 쓸 수 있습니다.</li>
+          <li><b>유료 키</b>: AI Studio에서 결제를 설정하면 쓴 만큼 요금이 나옵니다. 음성은 유료도 한도가 작은 편입니다.</li>
+          <li><b>한도</b>: 하루 한도는 한국 시간 오후 4~5시에 풀립니다. 받은 음성은 서버에 두고 다시 써서 요청을 아낍니다.</li>
+          <li><b>넷리파이 · 파일로 연 앱</b>에서는 쓸 수 없습니다. 키를 서버에 숨겨야 해서 PHP 호스팅에서만 됩니다.</li>
+        </ul>
+        <p>자세한 쓰는 법과 오류 뜻: <a href="https://github.com/yellowbrickssss/hsk5ji/blob/main/AI-학습모드.md" target="_blank" rel="noopener">AI 학습 모드 사용법</a></p>
       </section>
 
     </main>
