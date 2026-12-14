@@ -461,9 +461,13 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .vocab-bar .mini { color: var(--ink); box-shadow: none; }
 @media (hover: hover) { .vocab-bar .mini:hover { background: var(--banana); } }
 .kind-tag {
-  font: 600 10px var(--mono); font-style: normal; background: var(--ink); color: var(--banana);
+  font: 600 10px var(--mono); font-style: normal; background: var(--tag, var(--ink)); color: var(--tag-ink, var(--banana));
   padding: 1px 6px; margin-right: 6px; border-radius: var(--r); vertical-align: 1px;
 }
+/* 색인 색: 테마와 상관없이 종류마다 고정된 파스텔 (기본·화이트 모두 같은 색) */
+.kind-tag.t-vocab { --tag: #c8ecd4; --tag-ink: #1f4d32; }
+.kind-tag.t-free { --tag: #dcd3f7; --tag-ink: #3e2f78; }
+.kind-tag.t-ai { --tag: #c9e1fa; --tag-ink: #1d4672; }
 /* ---------- 새 학습지 고르기 · 프리노트 ---------- */
 .new-picks { display: grid; gap: 10px; padding: 14px 18px; }
 .new-pick {
@@ -584,6 +588,25 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 #dictDialog > .key-tools .dict-nav[hidden] { display: none; }
 #dictDialog > .key-tools .dict-nav .ghost { margin-right: 0; }
 @media (max-width: 680px) { #dictDialog > .pic-lead { margin: 12px 18px 0; } #dictBody { padding: 8px 18px 14px; } }
+/* 예문 모아보기 */
+#exBody { padding: 14px 24px 16px; overflow: auto; max-height: calc(100vh - 150px); max-height: calc(100dvh - 150px); }
+.ex-card { padding: 18px 16px 12px; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
+.ex-zh { margin: 0; font-size: 22px; line-height: 1.8; word-break: break-all; }
+.ex-play { margin-top: 10px; }
+.say.ex-say { margin-left: 0; font-size: 12px; padding: 6px 12px; }
+.ex-peek { display: block; width: 100%; margin-top: 10px; padding: 10px; }
+.ex-back { margin-top: 12px; padding: 2px 2px 0; }
+.ex-word { margin: 0; font-size: 18px; }
+.ex-py { margin-left: 6px; font-size: 15px; color: var(--muted); }
+.ex-pos { margin-left: 4px; font-size: 12px; color: var(--muted); }
+.ex-ko { margin: 4px 0 0; font-size: 15px; }
+.ex-tr { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.ex-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
+.ex-meta .dict-from { margin: 0; }
+#exDialog > .key-tools .dict-nav { display: flex; gap: 8px; margin-right: auto; }
+#exDialog > .key-tools .dict-nav[hidden] { display: none; }
+#exDialog > .key-tools .dict-nav .ghost { margin-right: 0; }
+@media (max-width: 680px) { #exBody { padding: 12px 18px 14px; } .ex-zh { font-size: 21px; } }
 /* AI: 오른쪽 아래 ＋ 버튼 → 사진으로 풀기 · 문제 만들기 + 창 */
 .ai-fab { position: fixed; right: 22px; bottom: 22px; z-index: 25; display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .ai-fab[hidden] { display: none; }
@@ -610,6 +633,10 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .gen-bar select.f { flex: 1 1 140px; min-width: 0; max-width: 100%; padding: 6px 8px; }
 #genModel { flex-basis: 180px; font-size: 13px; }
 #genBody { padding: 8px 24px 16px; overflow: auto; min-height: 120px; max-height: calc(100vh - 230px); max-height: calc(100dvh - 230px); }
+/* 휴대폰: 위 막대가 두세 줄로 접혀도 아래 버튼(넣기·닫기)이 가려지지 않게, 본문만 줄어들며 스크롤 */
+#genDialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+#genDialog[open] > * { flex: none; }
+#genDialog[open] > #genBody { flex: 1 1 auto; min-height: 120px; max-height: none; }
 .gen-wait { margin: 24px 0; color: var(--muted); text-align: center; }
 .gen-err { margin: 12px 0; padding: 10px 12px; border-left: 3px solid var(--ng); background: #fff5f5; font-size: 13px; line-height: 1.6; color: var(--ink); }
 .gen-meta { margin: 4px 0 10px; font-size: 12px; color: var(--muted); }
@@ -725,6 +752,12 @@ div.gen-opt { cursor: default; }
   background: var(--banana); color: var(--ink); font-size: 13px; line-height: 1; box-shadow: var(--pop-sm);
 }
 .au-play:active { transform: translate(2px, 2px); box-shadow: none; }
+.au-play { display: inline-grid; place-items: center; padding: 0; font-size: 0; }
+.au-play::before { content: ''; display: block; }
+.au-play[data-st="play"]::before { width: 0; height: 0; border-style: solid; border-width: 6px 0 6px 10px; border-color: transparent transparent transparent currentColor; margin-left: 3px; }
+.au-play[data-st="pause"]::before { width: 10px; height: 12px; border-left: 3px solid currentColor; border-right: 3px solid currentColor; box-sizing: border-box; }
+.au-play[data-st="load"]::before { width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: auSpin .8s linear infinite; }
+@keyframes auSpin { to { transform: rotate(360deg); } }
 .au-ctl .mini { flex: none; }
 .au-seek { flex: 1; min-width: 60px; accent-color: var(--ink); }
 .au-time { flex: none; font: 500 12px var(--mono); color: var(--muted); min-width: 76px; text-align: right; }
@@ -1127,7 +1160,7 @@ body:not(.has-server) .server-only { display: none; }
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
 }
-.kind-tag.dup-tag { background: #c62828; color: #fff; }
+.kind-tag.dup-tag { --tag: #c62828; --tag-ink: #fff; }
 
 /* ---------- 개발자 안내 창 ---------- */
 .notice-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; }
@@ -1408,7 +1441,7 @@ body.share-mode .save-status { margin-left: auto; }
   html.light .dd-n { color: var(--accent-text); }
   html.light .dd-d { color: #aaa; }
   html.light .sec-h { border-bottom: 1px solid #d9d9d9; }
-  html.light .sec-no, html.light .kind-tag, html.light .home-steps li::before { background: var(--banana); color: var(--ink); }
+  html.light .sec-no, html.light .home-steps li::before { background: var(--banana); color: var(--ink); }
   html.light .mini.on, html.light .g.on { background: var(--banana); color: var(--ink); border-color: var(--banana); }
   html.light .mini, html.light .pa-btn { border-color: #d6d6d6; box-shadow: none; }
   html.light .au-bar { border-color: var(--edge); } html.light .au-play { box-shadow: none; border-color: var(--banana-line); }

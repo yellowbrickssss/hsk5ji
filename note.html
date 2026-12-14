@@ -48,6 +48,7 @@
         <div class="tb-menu">
           <button class="tb-item" data-action="new">새 학습지</button>
           <button class="tb-item" data-action="pic-open">쓰기 예제 (연습용)</button>
+          <button class="tb-item" id="delOpen" data-action="delete-open">이 학습지 지우기</button>
         </div>
       </details>
       <button class="tb-btn tb-tab" id="btnShelf" data-action="toggle-shelf"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v5H3z"/><path d="M5 9v11h14V9"/><path d="M10 13h4"/></svg><span>보관함</span></button>
@@ -57,6 +58,7 @@
           <button class="tb-item" data-action="collect">모아 복습</button>
           <button class="tb-item" data-action="collect" data-arg="wrong">오답만</button>
           <button class="tb-item" data-action="dictation">받아쓰기</button>
+          <button class="tb-item" data-action="examples">예문 모아보기</button>
         </div>
       </details>
       <details class="tb-more">
@@ -175,6 +177,15 @@
   <div class="key-tools">
     <span class="dict-nav" id="dictFoot"><button type="button" class="mini ghost" id="dictPrev" data-action="dict-prev">이전</button><button type="button" class="mini" id="dictNext" data-action="dict-next">다음</button></span>
     <button type="button" class="mini key-submit" data-action="dict-close">닫기</button>
+  </div>
+</dialog>
+
+<dialog class="key-dialog set-dialog no-print" id="exDialog" aria-labelledby="exTitle">
+  <h3 id="exTitle">예문 모아보기</h3>
+  <div id="exBody"></div>
+  <div class="key-tools">
+    <span class="dict-nav" id="exFoot"><button type="button" class="mini ghost" id="exPrev" data-action="ex-prev">이전</button><button type="button" class="mini" id="exNext" data-action="ex-next">다음</button><button type="button" class="mini ghost" id="exShuffle" data-action="ex-shuffle">섞기</button></span>
+    <button type="button" class="mini key-submit" data-action="ex-close">닫기</button>
   </div>
 </dialog>
 

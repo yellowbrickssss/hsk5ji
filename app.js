@@ -972,7 +972,7 @@ async function syncLesson() {
         if (!dirty) { setStatus(syncText = '새 학습지'); return; }
         if (Date.now() < due) { planSync(due - Date.now()); return; }
         // 묻지 않고 이 기기 버전을 올리되, 서버에 있던 버전은 보관함에 남깁니다.
-        if (backupLesson(incoming, session.fresh ? '' : '다른 기기 버전')) {
+        if (!isGone(incoming) && backupLesson(incoming, session.fresh ? '' : '다른 기기 버전')) {
           persist();
           renderShelf();
           setStatus(`${where()}에 있던 다른 버전을 보관함에 남겼습니다`);
@@ -1105,7 +1105,9 @@ async function refreshOpenArchive() {
   const data = await api({ add: [], remove: [], get: [id] }, 'archive');
   const meta = data.library.find((m) => m.id === id);
   const server = (data.entries || []).find((e) => e.id === id);
-  if (!isArchiveEdit() || session.archiveId !== id || !meta || !server?.lesson) return;
+  if (!isArchiveEdit() || session.archiveId !== id) return;
+  if (!meta && session.loadedAt && !archivePending.has(id)) { goneElsewhere(); return; }
+  if (!meta || !server?.lesson) return;
   const local = library.find((x) => x.id === id);
   if (meta.savedAt === session.loadedAt || (archivePending.get(id) && (local?.savedAt === meta.savedAt || !session.loadedAt))) {
     session.loadedAt = meta.savedAt;
@@ -1139,7 +1141,9 @@ async function refreshOpenVocab() {
   const data = await api({ add: [], remove: [], get: [id] }, 'archive');
   const meta = data.library.find((m) => m.id === id);
   const server = (data.entries || []).find((e) => e.id === id);
-  if (!isVocab() || reviewSession.id !== id || !meta || !server?.lesson) return;
+  if (!isVocab() || reviewSession.id !== id) return;
+  if (!meta && reviewSession.loadedAt && !archivePending.has(id)) { goneElsewhere(); return; }
+  if (!meta || !server?.lesson) return;
   const local = library.find((x) => x.id === id);
   if (meta.savedAt === reviewSession.loadedAt || (archivePending.get(id) && local?.savedAt === meta.savedAt)) {
     reviewSession.loadedAt = meta.savedAt;
@@ -1384,7 +1388,7 @@ function audioBar(q, path, edit) {
   if (!a?.id) return edit && !player.up ? `<button class="mini ghost au-add no-print" data-action="audio-pick" data-arg="${path}">+ mp3</button>` : '';
   return `<div class="au-bar no-print" data-au="${esc(a.id)}">
     <div class="au-ctl">
-      <button class="au-play" data-action="audio-play" data-arg="${path}" aria-label="재생">▶</button>
+      <button class="au-play" data-action="audio-play" data-arg="${path}" data-st="play" aria-label="재생"></button>
       <button class="mini ghost" data-action="audio-back" title="5초 뒤로">↺ 5초</button>
       <input type="range" class="au-seek" min="0" max="1000" value="0" step="1" aria-label="재생 위치">
       <span class="au-time">0:00</span>
@@ -1400,7 +1404,7 @@ function paintPlayer() {
   document.querySelectorAll('#sec-listen .au-bar[data-au]').forEach((bar) => {
     const id = bar.dataset.au, mine = id === player.id;
     const btn = bar.querySelector('.au-play');
-    btn.textContent = player.loading === id ? '…' : mine && !au.paused ? '❚❚' : '▶';
+    btn.dataset.st = player.loading === id ? 'load' : mine && !au.paused ? 'pause' : 'play'; // 모양은 CSS로 그림 (글자 ▶·❚❚는 기기마다 크기가 달라짐)
     btn.setAttribute('aria-label', mine && !au.paused ? '멈춤' : '재생');
     const d = mine ? au.duration : NaN, t = mine ? au.currentTime : 0;
     const seek = bar.querySelector('.au-seek');
@@ -2320,6 +2324,104 @@ function dictAct(kind, arg) {
   showDictation();
   if (kind !== 'check' || !dict.checked.has(dictList()[dict.pos])) $('#dictMine')?.focus();
 }
+/* ========================= 예문 모아보기 =========================
+   지금 학습지와 보관함 기록(단어 학습지 포함)의 단어 예문을 한 장씩 넘겨 봅니다. 뜻·병음은 눌러야 보입니다.
+   ▶는 단어 ▶와 같은 소리(받아 둔 Gemini 음성, 없으면 기기 음성)를 씁니다. 외움 체크만 저장됩니다. */
+function exSplit(ex) { // 예문 뒤에 적은 한글 뜻은 따로 (뜻 보기에서)
+  const s = String(ex ?? ''), i = s.search(new RegExp(`[${HANGUL}]`));
+  return i > 0 && /\p{Script=Han}/u.test(s.slice(0, i)) ? [s.slice(0, i).trim(), s.slice(i).trim()] : [s.trim(), ''];
+}
+function exGather() {
+  const cur = isReviewing() ? draftState : state;
+  const seen = new Set(), out = [];
+  const add = (L, from) => {
+    for (const w of [...(L?.words || []), ...(L?.review || [])]) {
+      if (!has(w.hanzi) || !has(w.example)) continue;
+      const k = dictKey(zhOnly(w.example));
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push({ w: { ...w }, from });
+    }
+  };
+  if (cur) add(cur, '지금 학습지');
+  const recs = library.filter((x) => x.lesson && !(session.archiveId && x.id === session.archiveId))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
+  for (const e of recs) add(normalize(e.lesson), `${String(e.date || '').replace(/-/g, '.')} ${e.title || '제목 없음'}`.trim());
+  return out;
+}
+let exr = null; // { all, scope: 'all'|'todo', order: [all의 번호] | null, pos, open }
+async function openExamples() {
+  if (library.some((x) => !x.lesson) && !(await loadAllEntries())) return;
+  setStatus(syncText);
+  exr = { all: exGather(), scope: 'todo', order: null, pos: 0, open: false };
+  if (!exList().length) exr.scope = 'all';
+  showExamples();
+  const d = $('#exDialog');
+  if (!d.open) d.showModal();
+}
+function exList() {
+  const idx = exr.order || exr.all.map((_, i) => i);
+  // 못 외운 것: 연 순간의 상태로 거름 (이 창에서 외움을 체크해도 바로 사라지지 않게)
+  return idx.map((i) => exr.all[i]).filter((x) => exr.scope === 'all' || !x._known0);
+}
+function showExamples() {
+  for (const x of exr.all) if (x._known0 === undefined) x._known0 = isKnown(x.w);
+  const list = exList();
+  if (exr.pos >= list.length) exr.pos = Math.max(0, list.length - 1);
+  const nTodo = exr.all.filter((x) => !x._known0).length;
+  const tab = (v, label, n) => `<button type="button" class="mini${exr.scope === v ? ' on' : ''}" data-action="ex-scope" data-arg="${v}"${n ? '' : ' disabled'}>${label} <small>${n}</small></button>`;
+  const top = `<div class="dict-top"><span class="seg">${tab('todo', '못 외운 단어', nTodo)}${tab('all', '전체', exr.all.length)}</span>${list.length ? `<span class="dict-pos">${exr.pos + 1} / ${list.length}</span>` : ''}</div>`;
+  $('#exFoot').hidden = !list.length;
+  if (!list.length) {
+    $('#exBody').innerHTML = top + empty('모을 예문이 없습니다 · 단어의 「예문」 칸에 적은 문장이 여기에 모입니다');
+    return;
+  }
+  const { w, from } = list[exr.pos];
+  const [zh, ko] = exSplit(w.example);
+  const known = isKnown(w);
+  const back = exr.open ? `<div class="ex-back">
+      <p class="ex-word"><span class="zh" lang="zh-CN">${esc(w.hanzi)}</span>${has(w.pinyin) ? ` <span class="ex-py">${esc(w.pinyin)}</span>` : ''}${has(w.pos) ? ` <span class="ex-pos">${esc(w.pos)}</span>` : ''}</p>
+      ${has(w.meaning) ? `<p class="ex-ko">${esc(w.meaning)}</p>` : ''}
+      ${ko ? `<p class="ex-tr">${esc(ko)}</p>` : ''}
+      <div class="ex-meta"><span class="dict-from">${esc(from)}</span><label class="tb-check dark"><input type="checkbox" data-action="ex-known"${known ? ' checked' : ''}> 외움</label></div>
+    </div>` : `<button type="button" class="mini ghost ex-peek" data-action="ex-open">뜻 보기</button>`;
+  $('#exBody').innerHTML = `${top}
+    <div class="ex-card" data-action="ex-open">
+      <p class="ex-zh zh" lang="zh-CN">${exHtml({ hanzi: w.hanzi, example: zh })}</p>
+      <div class="ex-play"><button class="say ex-say" data-action="say" data-arg="exr.${exr.pos}.example" title="발음 듣기 (꾹: 다시 받기)">▶ 듣기</button></div>
+    </div>
+    ${back}`;
+  $('#exPrev').disabled = exr.pos === 0;
+  $('#exNext').disabled = exr.pos >= list.length - 1;
+  $('#exShuffle').textContent = exr.order ? '원래 순서' : '섞기';
+}
+function exAct(kind, arg) {
+  if (!exr) return;
+  const list = exList();
+  if (kind === 'open') exr.open = true;
+  if (kind === 'scope') { exr.scope = arg; exr.pos = 0; exr.open = false; }
+  if (kind === 'move') {
+    const p = Math.min(Math.max(0, exr.pos + arg), list.length - 1);
+    if (p === exr.pos) return;
+    exr.pos = p; exr.open = false;
+  }
+  if (kind === 'shuffle') {
+    if (exr.order) exr.order = null;
+    else {
+      const o = exr.all.map((_, i) => i);
+      for (let k = o.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [o[k], o[j]] = [o[j], o[k]]; }
+      exr.order = o;
+    }
+    exr.pos = 0; exr.open = false;
+  }
+  if (kind === 'known') { const x = list[exr.pos]; if (x) { setKnown(x.w.hanzi, arg); exr.dirty = true; } }
+  showExamples();
+}
+// 외움을 바꿨으면 닫을 때 학습지에도 반영
+function examplesClosed() {
+  if (exr?.dirty) render();
+  exr = null;
+}
 // 키워드 칩: 내 답에 이미 쓴 키워드는 ✓ 표시
 function hintChips(w) {
   if (!has(w.hints)) return '';
@@ -2435,15 +2537,19 @@ function freeView() {
   const text = SHARE ? `<div class="free-text">${nl2br(F.text)}</div>`
     : `${area('free.text', F.text, 'free-area', '일기, 다른 문제, 생각나는 것… 자유롭게', 14)}
     <div class="print-text">${has(F.text) ? nl2br(F.text) : ''}</div>
-    ${aiOn() ? `<div class="wq-tools no-print">${aiBtn('free', 'AI 첨삭')}</div>` : ''}
-    ${F.ai?.data?.zh ? aiFreeBox(F) : aiWriteBox(F, 'free', F.text)}`;
+    ${aiOn() ? `<div class="wq-tools no-print">${aiBtn('free', 'AI 보기')}</div>` : ''}
+    ${F.ai?.data?.zh || F.ai?.data?.lines ? aiFreeBox(F) : aiWriteBox(F, 'free', F.text)}`;
+  return section('sec-free', '✎', '프리노트', '自由笔记', text) + notesFold();
+}
+// 프리노트 아래 접힌 「단어」「메모」
+function notesFold() {
+  const nWords = state.words.filter((w) => has(w.hanzi)).length;
   const words = ui.mode === 'edit' && !SHARE
     ? `${editWordTable('words')}<div class="row-tools">${addBtn('words', '단어 추가')}${pickBar('words')}${bulkBox('words', '한자 | 병음 | 품사 | 뜻 | 예문')}</div>`
     : nWords ? wordTools() + studyWordTable('words', orderedWords(state.words.map((w, i) => ({ w, i })).filter((x) => has(x.w.hanzi)))) : empty('단어 없음');
   const memo = SHARE ? (has(state.memo) ? `<div class="free-text">${nl2br(state.memo)}</div>` : empty('메모 없음'))
     : `${area('memo', state.memo, '', '헷갈린 점, 다음에 다시 볼 것', 4)}<div class="print-text">${has(state.memo) ? nl2br(state.memo) : ''}</div>`;
-  return section('sec-free', '✎', '프리노트', '自由笔记', text)
-    + `<section class="sec free-more">${freeFold('words', '단어', nWords, words)}${freeFold('memo', '메모', has(state.memo) ? 1 : 0, memo, false)}</section>`;
+  return `<section class="sec free-more">${freeFold('words', '단어', nWords, words)}${freeFold('memo', '메모', has(state.memo) ? 1 : 0, memo, false)}</section>`;
 }
 // 여닫은 상태를 바로 기억 (입력 칸을 벗어나며 화면을 다시 그려도 그대로)
 document.addEventListener('click', (e) => {
@@ -2453,24 +2559,39 @@ document.addEventListener('click', (e) => {
   d.open = freeOpen[d.dataset.fold] = !d.open;
 }, true);
 
-// 프리노트 AI: 노트 전체를 중국어로 (한국어는 옮기고, 중국어는 고쳐서). 낱말을 눌러 골라 이 노트 「단어」에 넣음
+// 프리노트 AI: 내가 쓴 글이면 첨삭(한국어는 옮기고 중국어는 고침), 옮겨 온 글(가사·기사…)이면 고치지 않고 줄마다 해석.
+//  낱말·표현을 눌러 골라 이 노트 「단어」에 넣음. 예전 결과(zh 한 덩어리)도 그대로 보여 줌
 let freeSel = new Set();
+const FREE_KIND = { mine: 'AI 첨삭', source: 'AI 풀이', mixed: 'AI 풀이·첨삭' };
+const freeZh = (d) => (Array.isArray(d.lines) ? aiList(d.lines).map((l) => String(l.zh || '')).join('\n') : String(d.zh || ''));
+function freeTokens(zh, seg) {
+  const dict = new Set(String(seg || '').split('|').map((x) => x.trim()).filter((x) => x.length > 1));
+  return zhTokens(String(zh || ''), dict).map((w) => isHan(w)
+    ? `<span class="gw${freeSel.has(w) ? ' on' : ''}" data-action="free-word" data-arg="${esc(w)}">${esc(w)}</span>`
+    : esc(w).replace(/\n/g, '<br>')).join('');
+}
 function aiFreeBox(F) {
   const a = F.ai, d = a.data;
   if (SHARE) return '';
-  const dict = new Set(String(d.seg || '').split('|').map((x) => x.trim()).filter((x) => x.length > 1));
-  const zh = zhTokens(String(d.zh || ''), dict).map((w) => isHan(w)
-    ? `<span class="gw${freeSel.has(w) ? ' on' : ''}" data-action="free-word" data-arg="${esc(w)}">${esc(w)}</span>`
-    : esc(w).replace(/\n/g, '<br>')).join('');
+  const lines = Array.isArray(d.lines);
+  const body = lines
+    ? `<ol class="ai-sents free-lines">${aiList(d.lines).filter((l) => has(l.zh)).map((l, k) => `<li><p class="zh ai-zh" lang="zh-CN">${freeTokens(l.zh, l.seg)}${sayBtn(`free.ai.data.lines.${k}.zh`)}</p>
+      ${has(l.ko) ? `<p class="ai-ko">${esc(l.ko)}</p>` : ''}${has(l.note) ? `<p class="ai-st">${esc(l.note)}</p>` : ''}</li>`).join('')}</ol>`
+    : `<div class="ai-row"><span class="lbl">중국어로</span><p class="zh ai-zh" lang="zh-CN">${freeTokens(d.zh, d.seg)}${sayBtn('free.ai.data.zh')}</p></div>`;
   const fixes = aiList(d.fixes).map((f) => `<li><span class="zh"><del>${esc(f.from)}</del> → <b>${esc(f.to)}</b></span><small>${esc(f.why)}</small></li>`).join('');
   const better = aiList(d.better).filter((b) => has(b.zh)).map((b, k) => { const z = String(b.zh).trim();
     return `<li><span class="gp zh${freeSel.has(z) ? ' on' : ''}" lang="zh-CN" data-action="free-word" data-arg="${esc(z)}">${esc(z)}</span>${sayBtn(`free.ai.data.better.${k}.zh`)}<small>${esc([b.py, b.ko].filter(has).join(' · '))}</small></li>`; }).join('');
-  return `<details class="ai-box no-print" open>${aiHead(a, 'free', 'AI 첨삭', a.src !== F.text ? '고치기 전 글 기준' : '')}
+  // AI가 글 종류를 잘못 봤을 때 바꿔서 다시
+  const busy = aiBusy.has('free') ? ' disabled' : '';
+  const redo = !lines ? '' : [d.kind !== 'source' && ['source', '풀이로 다시'], d.kind !== 'mine' && ['mine', '첨삭으로 다시']].filter(Boolean)
+    .map(([m, t]) => `<button class="mini" data-action="ai-ask" data-arg="free|${m}"${busy}>${t}</button>`).join('');
+  return `<details class="ai-box no-print" open>${aiHead(a, 'free', FREE_KIND[d.kind] || 'AI 첨삭', a.src !== F.text ? '고치기 전 글 기준' : '')}
     ${has(d.comment) ? `<p class="ai-comment">${nl2br(d.comment)}</p>` : ''}
-    <div class="ai-row"><span class="lbl">중국어로</span><p class="zh ai-zh" lang="zh-CN">${zh}${sayBtn('free.ai.data.zh')}</p></div>
+    ${body}
     ${fixes ? `<div class="ai-row"><span class="lbl">고친 곳</span><ul class="ai-fixes">${fixes}</ul></div>` : ''}
     ${better ? `<div class="ai-row"><span class="lbl">외워 둘 표현</span><ul class="ai-better">${better}</ul></div>` : ''}
     <p class="hint-s free-pick">낱말이나 표현을 눌러 고르면 단어에 넣을 수 있어요 <button class="mini" id="freeWords" data-action="free-words"${freeSel.size ? '' : ' hidden'}>단어 ${freeSel.size}개 넣기</button></p>
+    ${redo ? `<div class="wq-tools free-redo">${redo}</div>` : ''}
   </details>`;
 }
 function freeWord(w) {
@@ -2491,7 +2612,7 @@ async function freeAddWords() {
   const ask = words.filter((w) => !info[w]);
   try {
     for (let i = 0; i < ask.length; i += 30) {
-      const r = await aiAskFetch({ task: 'words', words: ask.slice(i, i + 30), ctx: String(state.free?.ai?.data?.zh || ''), model: 'auto' });
+      const r = await aiAskFetch({ task: 'words', words: ask.slice(i, i + 30), ctx: freeZh(state.free?.ai?.data || {}), model: 'auto' });
       for (const x of aiList(r.data.items)) if (has(x.w)) info[String(x.w).trim()] = x;
     }
   } catch (err) {
@@ -2954,6 +3075,43 @@ function startNewLesson(ask = true, make = null) {
   setStatus((keep ? '이전 학습지를 보관했습니다 · ' : '') + (carry.length ? `지난 회차 단어 ${carry.length}개를 이어서 가져왔습니다` : '새 학습지를 열었습니다'));
   renderShelf();
 }
+// 열린 학습지 지우기: 보관함 기록까지 지우고 빈 기본 학습지 + 보관함을 엶
+function deleteOpen() {
+  if (isCollecting() || !confirm('이 학습지를 지울까요?\n보관함 기록도 함께 지워집니다.')) return;
+  const id = isReviewing() ? reviewSession.id : session.archiveId || sameLessonId(state);
+  if (id && library.some((x) => x.id === id)) {
+    archiveChange(id, false);
+    library = library.filter((x) => x.id !== id);
+  }
+  dropOpen();
+  setStatus('학습지를 지웠습니다');
+}
+// 다른 기기에서 지운 학습지를 열어 두고 있었으면 닫음 (그대로 두면 다음 저장 때 되살아남)
+function goneElsewhere() {
+  dropOpen();
+  alert('다른 기기에서 지운 학습지라 닫았습니다.');
+}
+// 열린 학습지를 보관하지 않고 닫고 빈 기본 학습지로. 서버 학습지 자리였으면 빈 학습지를 바로 올려 다른 기기도 따라오게
+function dropOpen() {
+  clearTimeout(archiveTimer);
+  const gone = { lid: state.meta.lid || '', fp: fingerprint(state) };
+  const slot = !isReviewing() && session.source !== 'archive';
+  if (isReviewing()) {
+    reviewSession.savedFp = fingerprint(state); // 닫을 때 다시 보관하지 않게
+    closeReviewSession(); // 단어 학습지 밑에 있던 학습지로 돌아온 뒤 새 학습지로 (그 학습지는 보관됨)
+  } else state = newLesson();
+  startNewLesson(false, newLesson);
+  session.gone = gone; // 서버에 남은 사본을 「다른 기기 버전」으로 보관하지 않게 (isGone)
+  if (slot) { dirty = true; due = 0; }
+  ui.shelfOpen = true;
+  persist();
+  render();
+  if (slot) planSync(0);
+}
+const isGone = (lesson) => {
+  const g = session.gone;
+  return !!g && ((!!g.lid && lesson?.meta?.lid === g.lid) || fingerprint(lesson) === g.fp);
+};
 // 날짜가 지난 학습지가 열려 있으면 「오늘 학습지 시작 / 이어 쓰기」를 묻는 띠
 function needDayBar() {
   const d = state.meta.date || '';
@@ -3206,6 +3364,8 @@ function solveText(d) {
   return [has(d.evidence) ? `근거: ${d.evidence}` : '', d.explain, wrong, d.sure === 'low' ? '(AI가 확신하지 못함)' : ''].filter(has).join('\n');
 }
 async function aiAsk(path) {
+  const mode = path.match(/^free\|(mine|source)$/)?.[1]; // 프리노트: 글 종류를 정해서 다시
+  if (mode) path = 'free';
   if (aiBusy.has(path) || !(await ensureAccess(true))) return;
   const free = path === 'free', write = free || path.startsWith('writing.');
   const model = path.endsWith('|model'), solve = /\.questions\.\d+$/.test(path) || /^listening\.\d+$/.test(path);
@@ -3216,7 +3376,7 @@ async function aiAsk(path) {
   const src = model ? '' : free ? String(item.text ?? '') : write ? String(item.mine ?? '') : String(item.passage ?? '');
   const payload = model ? { task: 'model', kind: [item.label, item.guide].filter(has).join(' · '), target: item.target || 0, prompt: item.prompt, hints: item.hints }
     : solve ? solvePayload(realPath, item)
-    : free ? { task: 'free', mine: src }
+    : free ? { task: 'free', mine: src, ...(mode ? { mode } : {}) }
     : write
       ? { task: 'write', kind: [item.label, item.guide].filter(has).join(' · '), target: item.target || 0, prompt: item.prompt, hints: item.hints, mine: src }
       : { task: 'read', title: item.title, passage: src };
@@ -3234,6 +3394,7 @@ async function aiAsk(path) {
       item.answer = r.data.answer;
       item.aiSolve = { at: r.at, model: r.model, text: solveText(r.data) };
     } else item.ai = { at: r.at, model: r.model, src, data: r.data };
+    if (free) freeSel = new Set(); // 새 결과: 고른 낱말 비움
     if (host === state) persist();
   } catch (err) {
     if (err.status === 401) authLost();
@@ -3511,7 +3672,7 @@ const aiLine = (t) => zhOnly(t).replace(/…+|\.{2,}/g, '，').trim();
 async function aiGroupSay(dataPath, arg) {
   const d = getPath(state, dataPath) || {}, text = aiLine(getPath(state, arg));
   if (!has(text)) return;
-  const lines = [...aiList(d.sentences), ...aiList(d.phrases), ...aiList(d.better)].map((x) => aiLine(x.zh)).filter(has);
+  const lines = [...aiList(d.sentences), ...aiList(d.lines), ...aiList(d.phrases), ...aiList(d.better)].map((x) => aiLine(x.zh)).filter(has);
   const gen = ++speakGen;
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   waStop();
@@ -3734,7 +3895,9 @@ async function saySegment(w, k, again = false) {
   return true;
 }
 // 단어·예문 ▶ 꾹 누르기(0.6초) 또는 Shift+클릭: 그 줄만 다시 받기
-const SEG_SAY = /^(words|review)\.(\d+)\.(hanzi|example)$/;
+const SEG_SAY = /^(words|review|exr)\.(\d+)\.(hanzi|example)$/;
+// exr.N = 예문 모아보기 N번째 카드의 단어
+const segWord = (m) => (m[1] === 'exr' ? exr && exList()[Number(m[2])]?.w : state[m[1]][Number(m[2])]);
 let segHold = null, segHeld = false;
 const segBusy = new Set(); // 다시 받는 중인 단어 ('words.3') → 그동안 ▶ 누름 무시
 const segKey = (arg) => arg.replace(/\.(hanzi|example)$/, '');
@@ -3750,18 +3913,54 @@ function sayAgain(arg) {
   const key = segKey(arg);
   if (segBusy.has(key)) return true;
   segBusy.add(key); segBtns(key, true);
-  saySegment(state[m[1]][Number(m[2])], m[3], true).finally(() => { segBusy.delete(key); segBtns(key, false); });
+  saySegment(segWord(m), m[3], true).finally(() => { segBusy.delete(key); segBtns(key, false); });
   return true;
 }
+// 다른 ▶ (지문·듣기 대본·AI 상자·문구)도 꾹 누르기 / Shift+클릭: 그 ▶가 읽는 줄을 서버에서 지우고 새로 받아 재생
+const GEM_SAY = /\.passage$|^free\.ai\.data\.zh$/; // Gemini로 읽는 ▶ (나머지는 기기 음성)
+const SAY_BTN = '[data-action="say"],[data-action="say-slow"],[data-action="quote-say"]';
+function sayLines(b) {
+  if (!ttsOn()) return null;
+  const act = b.dataset.action, arg = b.dataset.arg || '';
+  if (act === 'quote-say') { const list = shownQuotes(), l = String(list[quoteIdx % list.length]?.zh || '').trim(); return l ? [l] : null; }
+  const lq = /^listening\.\d+\.script$/.test(arg) && getPath(state, arg.replace(/\.script$/, ''));
+  if (lq) return lq.audio?.id ? null : scriptLines(lq);
+  const t = /\.ai\.data\.(?:sentences|phrases|better)\.\d+\.zh$/.test(arg) ? aiLine(getPath(state, arg)) : GEM_SAY.test(arg) ? zhOnly(getPath(state, arg)) : '';
+  return has(t) ? [t] : null;
+}
+let againBusy = false;
+async function sayAgainLines(b) {
+  const lines = sayLines(b);
+  if (!lines?.length || againBusy) return;
+  againBusy = true;
+  const label = b.textContent;
+  b.textContent = '받는 중';
+  b.classList.add('busy');
+  try {
+    await aiFetch('tts-clear', { lines }, 30000);
+    lines.forEach((l) => lineBufs.delete(l));
+  } catch (err) {
+    if (err.status === 401) authLost();
+    aiAlert(err, `음성을 다시 받지 못했습니다.\n\n${aiErrorText(err)}`);
+    return;
+  } finally {
+    againBusy = false;
+    b.textContent = label;
+    b.classList.remove('busy');
+  }
+  handleAction(b.dataset.action, b.dataset.arg); // 지운 줄은 새로 받고 재생
+}
 document.addEventListener('pointerdown', (e) => {
-  const b = e.target.closest?.('[data-action="say"]');
+  const b = e.target.closest?.(SAY_BTN);
   segHeld = false;
-  if (!b || !SEG_SAY.test(b.dataset.arg || '') || !ttsOn() || segBusy.has(segKey(b.dataset.arg))) return;
+  if (!b || !ttsOn()) return;
+  const seg = b.dataset.action === 'say' && SEG_SAY.test(b.dataset.arg || '');
+  if (seg ? segBusy.has(segKey(b.dataset.arg)) : !sayLines(b)) return;
   clearTimeout(segHold);
-  segHold = setTimeout(() => { segHeld = true; if (navigator.vibrate) navigator.vibrate(15); sayAgain(b.dataset.arg); }, 600);
+  segHold = setTimeout(() => { segHeld = true; if (navigator.vibrate) navigator.vibrate(15); if (seg) sayAgain(b.dataset.arg); else sayAgainLines(b); }, 600);
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => document.addEventListener(t, () => clearTimeout(segHold), true));
-document.addEventListener('contextmenu', (e) => { if (e.target.closest?.('[data-action="say"]') && ttsOn()) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest?.(SAY_BTN) && ttsOn()) e.preventDefault(); });
 /* ---------- 문제 만들기 (연필 버튼 · AI) ----------
    분야를 고르고 「문제 풀기」 → AI가 HSK 5급 새 문제 하나를 만듦. 듣기는 설정의 음성 모델로 읽음 (꺼져 있으면 기기 음성).
    마음에 들면 「학습지에 넣기」. 만든 문제는 창을 닫으면 사라짐. */
@@ -4116,6 +4315,8 @@ async function intoAiLesson(fn) {
     render();
     return aiLessonTitle(state);
   }
+  // 다른 기기가 오늘 AI 학습지를 만들었거나 고쳤을 수 있음: 보관함 목록을 먼저 맞춤 (안 그러면 둘이 생기거나 그쪽에서 넣은 문제가 덮어써짐)
+  if (web && navigator.onLine) { await waitIdle(() => archiveBusy); await syncArchive(); await waitIdle(() => archiveBusy); }
   const e = library.find((x) => (x.kind === 'ai' || x.lesson?.meta?.ai) && x.date === day);
   const full = e ? await fetchEntry(e.id) : null;
   const L = full ? normalize(JSON.parse(JSON.stringify(full.lesson))) : newAiLesson();
@@ -4135,6 +4336,7 @@ async function genSave() {
   }
 }
 $('#genDialog')?.addEventListener('close', () => { if (wa.key === 'gen') waStop(); });
+$('#exDialog')?.addEventListener('close', () => { if (wa.key === 'seg') waStop(); examplesClosed(); });
 
 /* ---------- 사진으로 풀기 (카메라 버튼 · AI) ----------
    문제집 사진 → 줄여서 Gemini에 보냄 → 문제 원문·정답·해설·오답 이유. 사진은 서버에 남기지 않음 (이 창에서만 보임).
@@ -4237,10 +4439,13 @@ function snapShow() {
 // 사진 문제를 학습지 L에: 듣기 → 듣기 칸 (대본 없음), 쓰기 → 쓰기 칸, 그 밖 → 독해 지문 하나
 function snapInsert(L, it) {
   const exp = (q) => [q.explain, ...aiList(q.wrong).filter((w) => has(w.why)).map((w) => `${w.opt}: ${w.why}`), q.sure === 'low' ? '(AI가 확신하지 못함)' : ''].filter(has).join('\n');
-  const opts = (q) => snapChoice(q) ? [...q.options.slice(0, 4).map(String), '', '', '', ''].slice(0, 4) : ['', '', '', ''];
-  const ans = (q) => snapChoice(q) ? String(q.answer).trim() : '';
-  const exp2 = (q) => snapChoice(q) ? exp(q) : [`정답: ${q.answer}`, exp(q)].filter(has).join('\n');
-  const qText = (q) => [has(q.no) ? `${q.no}.` : '', q.q].filter(has).join(' ');
+  // 학습지 보기 칸은 4개: 보기가 5개 이상(A~E 공통 보기 등)이면 칸에 넣지 않고 문제 글에 적고 정답은 해설에
+  const fits = (q) => snapChoice(q) && q.options.length <= 4 && /^[A-D]$/.test(String(q.answer).trim());
+  const opts = (q) => fits(q) ? [...q.options.map(String), '', '', '', ''].slice(0, 4) : ['', '', '', ''];
+  const ans = (q) => fits(q) ? String(q.answer).trim() : '';
+  const exp2 = (q) => fits(q) ? exp(q) : [`정답: ${String(q.answer).trim()}`, exp(q)].filter(has).join('\n');
+  const qText = (q) => [has(q.no) ? `${q.no}.` : '', q.q].filter(has).join(' ')
+    + (snapChoice(q) && !fits(q) ? '\n' + q.options.map((o, k) => `${'ABCDEFGH'[k]}. ${o}`).join('\n') : '');
   if (it.kind === 'write' || (!it.questions.length && has(it.prompt))) {
     const w100 = it.target > 0 && it.target <= 120;
     const w = { ...blank.writing(), kind: w100 ? 'essay100' : 'essay200', label: w100 ? '100자 서술' : '200자 서술', guide: '사진 문제',
@@ -4400,19 +4605,30 @@ function updateFooter() {
   $('#footText').textContent = `我的中文本 · ${(state.meta.date || '').replace(/-/g, '.')}${has(state.meta.title) ? ' · ' + state.meta.title : ''}`;
 }
 const SHELF_PER_PAGE = 5;
+// 보관함 색인: 기록 종류 → 이름. 주제 검색에 이 이름을 치면 그 종류만 보임
+const SHELF_TAGS = { vocab: '단어', free: '노트', ai: 'AI' };
+const entryTag = (e) => entryIsVocab(e) ? 'vocab' : SHELF_TAGS[e.kind] ? e.kind : e.lesson?.meta?.ai ? 'ai' : '';
+function shelfQuery(text) {
+  const tags = new Set(), words = [];
+  String(text || '').trim().toLowerCase().split(/\s+/).filter(Boolean).forEach((w) => {
+    const k = Object.keys(SHELF_TAGS).find((x) => SHELF_TAGS[x].toLowerCase() === w);
+    if (k) tags.add(k); else words.push(w);
+  });
+  return { tags, title: words.join(' ') };
+}
 function renderShelf() {
   const el = $('#shelf');
   if (!el) return;
   el.hidden = !ui.shelfOpen;
   const dateQuery = String(ui.shelfDateQuery || '').trim();
-  const titleQuery = String(ui.shelfTitleQuery || '').trim().toLowerCase();
+  const q = shelfQuery(ui.shelfTitleQuery);
   const kind = ['lesson', 'vocab'].includes(ui.shelfKind) ? ui.shelfKind : '';
   // 공부한 날짜 순으로 표시 (복습 결과를 반영해도 순서가 흔들리지 않게)
   const byDate = [...library].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || b.savedAt.localeCompare(a.savedAt));
   const filtered = byDate.filter((item) => {
     const d = String(item.date || '').replace(/\./g, '-');
     const t = String(item.title || '').toLowerCase();
-    return (!dateQuery || d.includes(dateQuery)) && (!titleQuery || t.includes(titleQuery))
+    return (!dateQuery || d.includes(dateQuery)) && (!q.title || t.includes(q.title)) && (!q.tags.size || q.tags.has(entryTag(item)))
       && (!kind || (kind === 'vocab') === entryIsVocab(item));
   });
   // 같은 날짜·같은 제목(또는 같은 학습지 id)의 기록이 여러 개면 표시해 정리할 수 있게
@@ -4423,10 +4639,11 @@ function renderShelf() {
   library.forEach((x) => groups.set(groupKey(x), (groups.get(groupKey(x)) || 0) + 1));
   const row = (item) => {
     const vocab = entryIsVocab(item);
+    const tag = entryTag(item);
     const dupN = groups.get(groupKey(item)) || 1;
     // 제목을 누르면 그 학습지가 열림 (단어 학습지는 단어 화면으로). 학습 모드는 위 도구 막대에서.
     return `<article class="shelf-item${vocab ? ' is-vocab' : ''}">
-        <button type="button" class="shelf-open" data-action="load-archive" data-arg="${item.id}"><span class="shelf-meta"><strong>${vocab ? '<em class="kind-tag">단어</em>' : item.kind === 'free' ? '<em class="kind-tag">노트</em>' : ''}${dupN > 1 ? `<em class="kind-tag dup-tag" title="같은 학습지로 보이는 기록이 ${dupN}개 있습니다. 내용을 확인하고 필요 없는 것을 삭제하십시오.">중복 ${dupN}</em>` : ''}${esc(item.title || '제목 없음')}</strong><span>${esc((item.date || '').replace(/-/g, '.'))}</span></span></button>
+        <button type="button" class="shelf-open" data-action="load-archive" data-arg="${item.id}"><span class="shelf-meta"><strong>${tag ? `<em class="kind-tag t-${tag}">${SHELF_TAGS[tag]}</em>` : ''}${dupN > 1 ? `<em class="kind-tag dup-tag" title="같은 학습지로 보이는 기록이 ${dupN}개 있습니다. 내용을 확인하고 필요 없는 것을 삭제하십시오.">중복 ${dupN}</em>` : ''}${esc(item.title || '제목 없음')}</strong><span>${esc((item.date || '').replace(/-/g, '.'))}</span></span></button>
         <button type="button" class="mini ghost shelf-del" data-action="delete-archive" data-arg="${item.id}">삭제</button>
       </article>`;
   };
@@ -4443,7 +4660,7 @@ function renderShelf() {
       <div class="shelf-kinds"></div>
       <div class="shelf-search">
         <input class="f" data-ui="shelfDateQuery" value="${esc(ui.shelfDateQuery)}" placeholder="날짜 검색 · 2026-12 또는 2026-12-09">
-        <input class="f" data-ui="shelfTitleQuery" value="${esc(ui.shelfTitleQuery)}" placeholder="주제 검색 · 여행 / 병원 / 뉴스">
+        <input class="f" data-ui="shelfTitleQuery" value="${esc(ui.shelfTitleQuery)}" placeholder="주제·색인 검색 · 여행 / 단어 / 노트">
       </div>
       <p class="shelf-count"></p><div class="shelf-results"></div>`;
   }
@@ -4503,6 +4720,8 @@ function render() {
   const fab = $('#aiFab');
   if (fab) fab.hidden = !aiOn();
   document.querySelectorAll('.ai-only').forEach((el) => { el.hidden = !aiOn(); });
+  const del = $('#delOpen');
+  if (del) del.hidden = isCollecting();
   if (undoRef !== state) checkpoint(); // 다른 학습지를 열면 되돌리기 기억을 비움
 }
 
@@ -4580,7 +4799,8 @@ async function bulkApply(key) {
     .map((l) => {
       let cells = l.includes('\t') ? l.split('\t') : l.replace(/^\|/, '').replace(/\|$/, '').split('|');
       cells = cells.map((c) => c.trim());
-      if (/^\d+[.)]?$/.test(cells[0]) && cells.length > cfg.fields.length) cells.shift(); // 맨 앞 번호 칸 제거
+      // 맨 앞 번호 칸 제거 (칸이 남거나, 단어·문장인데 둘째 칸이 한자일 때)
+      if (/^\d+[.)]?$/.test(cells[0]) && (cells.length > cfg.fields.length || (!cfg.path && /\p{Script=Han}/u.test(cells[1] || '')))) cells.shift();
       return cells;
     })
     .filter((cells) => {
@@ -4812,6 +5032,30 @@ function handleAction(action, arg) {
     case 'dictation':
       openDictation();
       break;
+    case 'examples':
+      openExamples();
+      break;
+    case 'ex-open':
+      exAct('open');
+      break;
+    case 'ex-scope':
+      exAct('scope', arg);
+      break;
+    case 'ex-prev':
+      exAct('move', -1);
+      break;
+    case 'ex-next':
+      exAct('move', 1);
+      break;
+    case 'ex-shuffle':
+      exAct('shuffle');
+      break;
+    case 'ex-known':
+      exAct('known', !!$('#exBody input[data-action="ex-known"]')?.checked);
+      break;
+    case 'ex-close':
+      $('#exDialog').close();
+      break;
     case 'dict-say':
       dictAct('say', arg);
       break;
@@ -4832,16 +5076,17 @@ function handleAction(action, arg) {
       break;
     case 'say': {
       // 단어 ▶ (이번 단어 · 지난 회차 단어 · 모아 복습): 소리는 글자 내용으로 저장되므로 어느 학습지에서 받았든 같은 단어·예문이면 그대로 씀
-      const m = ttsOn() && arg.match(/^(words|review)\.(\d+)\.(hanzi|example)$/);
+      const m = arg.match(SEG_SAY);
+      if (m && !ttsOn()) { speak(segWord(m)?.[m[3]]); break; }
       if (m && segBusy.has(segKey(arg))) break;
-      if (m) { saySegment(state[m[1]][Number(m[2])], m[3]).then((ok) => { if (!ok) speak(getPath(state, arg)); }); break; }
+      if (m) { const w = segWord(m); saySegment(w, m[3]).then((ok) => { if (!ok) speak(w?.[m[3]]); }); break; }
       // AI 풀이·첨삭 속 문장·표현 ▶: 그 상자의 문장·표현을 한꺼번에 받아 두고 하나씩 (요청 1~2번)
-      const grp = ttsOn() && arg.match(/^(.+\.ai\.data)\.(?:sentences|phrases|better)\.\d+\.zh$/);
+      const grp = ttsOn() && arg.match(/^(.+\.ai\.data)\.(?:sentences|phrases|better|lines)\.\d+\.zh$/);
       if (grp) { aiGroupSay(grp[1], arg); break; }
       // Gemini 음성: 독해 지문 · 프리노트 「중국어로」, 그리고 mp3를 올리지 않은 듣기 문항의 들린 내용
       const lq = ttsOn() && /^listening\.\d+\.script$/.test(arg) && getPath(state, arg.replace(/\.script$/, ''));
       if (lq && !lq.audio?.id) { listenSay(lq); break; }
-      speak(getPath(state, arg), false, 0.9, false, /\.passage$/.test(arg) || arg === 'free.ai.data.zh'); // 지문 · 프리노트 「중국어로」는 Gemini 음성
+      speak(getPath(state, arg), false, 0.9, false, GEM_SAY.test(arg)); // 지문 · 프리노트 「중국어로」는 Gemini 음성
       break;
     }
       break;
@@ -4928,7 +5173,7 @@ function handleAction(action, arg) {
     case 'tts-clear': {
       // 이 학습지(단어·듣기·지문) 음성만, 또는 모두. 다음에 들을 때 새로 받음
       const lines = arg === 'lesson' ? [...wordsReadText().lines, ...state.words.flatMap((w) => ['hanzi', 'example'].map((k) => has(w.hanzi) && has(segText(w, k)) ? segText(w, k) + '。' : '')).filter(Boolean), ...state.listening.filter((q) => !q.audio?.id).flatMap(scriptLines),
-        ...[...passageBases().map((b) => getPath(state, b)?.passage), state.free?.ai?.data?.zh].map(zhOnly).filter(has)] : null;
+        ...[...passageBases().map((b) => getPath(state, b)?.passage), state.free?.ai?.data?.zh].map(zhOnly).filter(has), ...aiList(state.free?.ai?.data?.lines).map((l) => aiLine(l.zh)).filter(has)] : null;
       if (lines && !lines.length) { alert('이 학습지에는 지울 음성이 없습니다.'); break; }
       if (!confirm(`${lines ? '이 학습지의' : '받아 둔'} Gemini 음성을 ${lines ? '' : '모두 '}지울까요?\n다음에 들을 때 새로 받으며, 그만큼 하루 한도를 씁니다.`)) break;
       aiFetch('tts-clear', lines ? { lines } : {}).then((r) => {
@@ -5026,16 +5271,15 @@ function handleAction(action, arg) {
       closeReviewSession();
       break;
     case 'delete-archive':
-      // 열려 있는 기록은 닫을 때 다시 저장되므로 먼저 닫게 합니다
-      if ((isReviewing() && reviewSession.id === arg) || (!isReviewing() && session.source === 'archive' && session.archiveId === arg)) {
-        alert('지금 열려 있는 기록입니다. 닫은 뒤에 지워 주십시오.');
-        return;
-      }
+      if ((isVocab() && reviewSession.id === arg) || (isArchiveEdit() && session.archiveId === arg)) { deleteOpen(); break; }
       if (!confirm('이 학습기록을 보관함에서 지우시겠습니까?')) return;
       archiveChange(arg, false);
       library = library.filter((x) => x.id !== arg);
       persist();
       render();
+      break;
+    case 'delete-open':
+      deleteOpen();
       break;
     case 'save':
     case 'save-current':
@@ -5250,8 +5494,9 @@ document.addEventListener('click', (e) => {
   if (sum && sum.parentElement.open) { e.preventDefault(); closeMenu(sum.parentElement); return; }
   document.querySelectorAll('.tb-more[open]').forEach((m) => { if (!m.contains(e.target) || a || e.target === m) closeMenu(m); });
   if (a) {
-    if (a.dataset.action === 'say' && segHeld) { segHeld = false; return; } // 꾹 눌러 이미 다시 받는 중
+    if (a.matches(SAY_BTN) && segHeld) { segHeld = false; return; } // 꾹 눌러 이미 다시 받는 중
     if (a.dataset.action === 'say' && e.shiftKey && sayAgain(a.dataset.arg)) return;
+    if (a.matches(SAY_BTN) && e.shiftKey && sayLines(a)) { sayAgainLines(a); return; }
     handleAction(a.dataset.action, a.dataset.arg);
     return;
   }
@@ -5389,6 +5634,25 @@ document.addEventListener('keydown', (e) => {
   if (dict.checked.has(x)) { if (dict.pos < dictList().length - 1) dictAct('move', 1); }
   else dictAct('check');
 });
+// 예문 모아보기: ←/→ 넘기기, Space 뜻 보기 · 휴대폰은 옆으로 밀어 넘기기
+document.addEventListener('keydown', (e) => {
+  if (!exr || !$('#exDialog')?.open || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.matches?.('input, textarea')) return;
+  const k = { ArrowLeft: ['move', -1], ArrowRight: ['move', 1], ' ': ['open'] }[e.key];
+  if (!k) return;
+  e.preventDefault();
+  exAct(...k);
+});
+let exSwipe = null;
+document.addEventListener('touchstart', (e) => {
+  exSwipe = exr && e.target.closest?.('#exBody') && e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!exSwipe || !exr) return;
+  const t = e.changedTouches[0], dx = t.clientX - exSwipe.x, dy = t.clientY - exSwipe.y;
+  exSwipe = null;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) exAct('move', dx < 0 ? 1 : -1);
+}, { passive: true });
 // 툴바 드롭다운: Esc로 닫고 그 메뉴 버튼으로 돌아감 (바깥 누르기는 위 click에서 닫음)
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
