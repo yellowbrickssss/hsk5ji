@@ -72,7 +72,8 @@ HSK 문제집을 풀며 만난 단어·듣기·독해·쓰기를 적고,
       stats.js     홈의 통계 창 (외운 단어, HSK 3.0 필수 단어 급별)
       hsk30.js     HSK 3.0 필수 단어 1~6급 (2025 考试大纲, 출처·라이선스는 파일 맨 위)
       note.html    학습지 화면의 뼈대 (위쪽 버튼, 창)
-      app.js       학습지의 거의 모든 동작
+      js/          학습지의 동작 (core.js 기본 · sync.js 동기화 · views.js 화면 · review.js 복습 ·
+                   ai.js AI · events.js 버튼 처리 …, 파일마다 맨 위에 하는 일), words.js 단어 기준(홈과 같이 씀)
       version.js   앱 버전 표시
       style.css    색, 글꼴, 배치
       guide.html   사용법 페이지

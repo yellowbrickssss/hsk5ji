@@ -1,7 +1,7 @@
 'use strict';
 /* =========================================================
    홈(시작 화면) — index.html
-   이 기기에 저장된 기록(app.js가 쓴 localStorage)을 읽어서 요약만 보여 줍니다.
+   이 기기에 저장된 기록(학습지 앱 js/가 쓴 localStorage)을 읽어서 요약만 보여 줍니다.
    기록을 고치거나 동기화하지는 않습니다. 학습지는 note.html에서 열립니다.
    ========================================================= */
 (() => {
@@ -11,7 +11,7 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const get = (k) => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const set = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* 저장소 사용 불가 */ } };
-  // 공용 PC(「이 기기 기억하기」 끔)에서 브라우저를 닫았다 다시 열었으면 남은 기록을 지웁니다 (app.js wipeDevice와 같은 목록).
+  // 공용 PC(「이 기기 기억하기」 끔)에서 브라우저를 닫았다 다시 열었으면 남은 기록을 지웁니다 (js/sync.js wipeDevice와 같은 목록).
   if (get(KEY + '.temp') === '1' && !document.cookie.split('; ').some((c) => c.startsWith(KEY.replace(/\W/g, '_') + '_key='))) {
     for (const k of ['', '.key', '.keyAt', '.settings', '.marksMigrated', '.backup']) { try { localStorage.removeItem(KEY + k); } catch (e) { /* 저장소 사용 불가 */ } }
   }
@@ -77,9 +77,8 @@
   // 서버 없이 쓰는 사이트: 이 기기 기록이 원본이므로 그것으로 셉니다.
   let onServer = get(KEY + '.server') === '1';
   let myWords = null; // 내 단어: 한자 → 외움 (통계 창에 넘김). 아직 못 셌으면 null
-  // 단어 = 단어 + 지난 회차 단어 (모아 복습·api.php archiveMeta와 같은 기준)
-  const wordsOf = (L) => [...list(L?.words), ...list(L?.review)];
-  const hzOf = (L) => wordsOf(L).map((w) => String(w?.hanzi ?? '').trim()).filter(Boolean);
+  // 단어·외움 기준은 js/words.js (학습지 앱과 같은 함수)
+  const hzOf = (L) => lessonWords(L).map(wordKey).filter(Boolean);
 
   // sheets: [{hz, sents}] · known(한자) → 외움
   function tally(sheets, sheetN, known) {
@@ -90,7 +89,7 @@
     $('#stats').hidden = !parts.length;
   }
   // 서버 기록: 서버 학습지 + 보관함 목록(기록마다 hz·kn·sents).
-  // 외움은 app.js isKnown과 같은 기준: 서버 marks, marks에 없는 단어만 기록 안의 외움 칸(kn)
+  // 외움: 서버 marks, marks에 없는 단어만 기록 안의 외움 칸(kn)
   function serverCount(srv) {
     const sheet = (m) => ({ hz: list(m.hz), sents: Number(m.sents) || 0 });
     const slotLid = srv.lesson?.lid || '';
@@ -98,9 +97,9 @@
     const sheets = [...(srv.lesson ? [srv.lesson] : []), ...others];
     const kn = new Set(sheets.flatMap((m) => list(m.kn)));
     const marks = srv.marks && typeof srv.marks === 'object' ? srv.marks : {};
-    tally(sheets.map(sheet), srv.library.filter((m) => m.kind !== 'vocab').length, (h) => (marks[h] ? marks[h].k === 1 : kn.has(h)));
+    tally(sheets.map(sheet), srv.library.filter((m) => m.kind !== 'vocab').length, (h) => knownBy(marks, h, kn.has(h)));
   }
-  // 이 기기 기록 (서버 없이 쓰는 사이트): app.js처럼 한자마다 하나인 marks, marks에 없는 단어만 known 칸
+  // 이 기기 기록 (서버 없이 쓰는 사이트): 한자마다 하나인 marks, marks에 없는 단어만 known 칸
   function localCount() {
     const lessons = [lesson, data.review?.lesson].filter((L) => L && typeof L === 'object'); // 단어 학습지·복습 중이면 원래 학습지도
     const lids = new Set(lessons.map((L) => L.meta?.lid).filter(Boolean));
@@ -109,8 +108,8 @@
     const all = [...lessons, ...others];
     const marks = data.marks && typeof data.marks === 'object' ? data.marks : {};
     const copies = new Map();
-    all.forEach((L) => wordsOf(L).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!w.known); }));
-    tally(all.map((L) => ({ hz: hzOf(L), sents: count(L.sentences, 'zh') })), library.filter((x) => x && x.kind !== 'vocab').length, (h) => (marks[h] ? marks[h].k === 1 : !!copies.get(h)));
+    all.forEach((L) => lessonWords(L).forEach((w) => { const h = wordKey(w); if (h) copies.set(h, copies.get(h) || !!w.known); }));
+    tally(all.map((L) => ({ hz: hzOf(L), sents: count(L.sentences, 'zh') })), library.filter((x) => x && x.kind !== 'vocab').length, (h) => knownBy(marks, h, copies.get(h)));
   }
   function serverKey() {
     const m = document.cookie.match(new RegExp('(?:^|; )' + KEY.replace(/\W/g, '_') + '_key=([^;]*)'));
@@ -173,7 +172,7 @@
   }
 
   /* ---------- 서버가 있는 사이트인지 ---------- */
-  // 학습지(app.js probeServer)가 확인해 둔 값을 씁니다. 이 기기에서 학습지를 한 번도 안 열었으면 여기서 같은 방법으로 확인
+  // 학습지(js/sync.js probeServer)가 확인해 둔 값을 씁니다. 이 기기에서 학습지를 한 번도 안 열었으면 여기서 같은 방법으로 확인
   async function probeServer() {
     if (!['http:', 'https:'].includes(location.protocol)) return false;
     try {

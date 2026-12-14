@@ -25,4 +25,3 @@ const CONFIG = {
   defaults: { words: 20, listening: 6, sentences: 6, writing: 2, questions: 5, vocabWords: 50 },
   storageKey: 'zhNotepad.v1',
 };
-

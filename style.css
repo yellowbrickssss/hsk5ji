@@ -323,6 +323,28 @@ details.ctx .passage { margin-top: 8px; font-size: 15px; line-height: 1.8; box-s
 .review-meta { font: 500 11px var(--mono); color: #555; }
 .review-meta { margin-left: 10px; }
 
+/* 모의시험: 영역 순서 + 시계. 시험 중(body.mock-test)엔 정답·풀이·기록·AI 도구를 가림 */
+body.mock-test .mock-bar { position: sticky; top: calc(var(--tbh, 0px) + 6px); z-index: 6; }
+.mock-steps { display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; }
+.mock-step { font: 600 12px var(--kr); padding: 2px 8px; border: 1.5px solid var(--ink); border-radius: 999px; opacity: .45; }
+.mock-step.on { opacity: 1; background: var(--paper, #fff); color: var(--ink); }
+.mock-step.done { opacity: .7; }
+.mock-clock { font: 700 15px var(--mono); min-width: 9.5em; text-align: right; }
+.mock-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; font-size: 15px; }
+.mock-list b { display: inline-block; min-width: 3em; }
+.mock-list small { font-family: var(--mono); color: var(--muted); margin-left: 6px; }
+.mock-ready .mock-list small { display: block; margin: 2px 0 0 calc(3em + 4px); font-size: 12px; }
+.mock-ready .pa-btn { margin-top: 10px; }
+.mock-ready .pa-btn:disabled { opacity: .4; pointer-events: none; }
+.mock-list .ai-btn { margin-left: 8px; }
+@media (max-width: 680px) { /* 휴대폰: 시험 중 막대는 한 줄 (지금 영역 · 시계 · 버튼) */
+  body.mock-test .mock-bar { flex-wrap: nowrap; padding: 6px 10px; gap: 8px; }
+  body.mock-test .mock-bar strong, body.mock-test .mock-step:not(.on) { display: none; }
+  body.mock-test .mock-bar .review-tools { flex-wrap: nowrap; gap: 6px; }
+  .mock-clock { min-width: 0; font-size: 13px; white-space: nowrap; }
+}
+body.mock-test :is(.q-tools, .q-result, .exam-hide, .attempts, .trans-d, .ai-btn, .ai-box, .answer-box, .wq-tools .grade, .wq-tools [data-action="reveal"]) { display: none !important; }
+
 /* ---------- 섹션 ---------- */
 .sec { margin-top: 44px; }
 .sec-h {
@@ -1470,7 +1492,7 @@ body.share-mode .save-status { margin-left: auto; }
 }
 
 /* ========== 작은 움직임: 보관함 · 메뉴 · 창 · 가리기 칸 (0.12~0.2초) ==========
-   닫힐 때는 app.js가 .fx-out을 잠깐 붙였다가 실제로 닫습니다. 기기에서 '동작 줄이기'를 켜면 모두 꺼집니다. */
+   닫힐 때는 js/events.js playOut이 .fx-out을 잠깐 붙였다가 실제로 닫습니다. 기기에서 '동작 줄이기'를 켜면 모두 꺼집니다. */
 @keyframes fx-fade-in { from { opacity: 0; } }
 @keyframes fx-fade-out { to { opacity: 0; } }
 @keyframes fx-drop-in { from { opacity: 0; transform: translateY(-6px); } }
