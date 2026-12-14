@@ -62,8 +62,8 @@
     <span class="home-enter-go" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12h13"/><path d="M12 5l7 7-7 7"/></svg></span>
   </a>
 
-  <!-- 쌓인 양 (home.js가 채움, 아무것도 없으면 숨김) -->
-  <p class="home-stats" id="stats" hidden></p>
+  <!-- 쌓인 양 (home.js가 채움, 아무것도 없으면 숨김). 누르면 통계 창 -->
+  <button type="button" class="home-stats" id="stats" title="통계 보기" hidden></button>
 
   <!-- 바로 가기 (아이콘 + 이름) -->
   <nav class="home-grid" aria-label="바로 가기">
@@ -71,22 +71,18 @@
       <span class="ic"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5z"/><path d="M15 3v4h4"/><path d="M12 10v7M8.5 13.5h7"/></svg></span>
       <span class="ic-l">새 학습지</span>
     </a>
-    <a class="app-ic" href="note.html#vocab">
-      <span class="ic"><svg viewBox="0 0 24 24"><path d="M3 8h13v13H3z"/><path d="M8 8V3h13v13h-5"/><path d="M6.5 12.5h6M6.5 16h4"/></svg></span>
-      <span class="ic-l">단어 학습지</span>
-    </a>
     <a class="app-ic" href="note.html#collect">
       <span class="ic"><svg viewBox="0 0 24 24"><path d="M4.5 11A7.5 7.5 0 0 1 18 7.2"/><path d="M19 3v5h-5"/><path d="M19.5 13A7.5 7.5 0 0 1 6 16.8"/><path d="M5 21v-5h5"/></svg></span>
       <span class="ic-l">모아 복습</span>
-    </a>
-    <a class="app-ic" href="note.html#wrong">
-      <span class="ic"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5z"/><path d="M9 9l6 6M15 9l-6 6"/></svg></span>
-      <span class="ic-l">오답만</span>
     </a>
     <a class="app-ic" href="note.html#shelf">
       <span class="ic"><svg viewBox="0 0 24 24"><path d="M3 4h18v5H3z"/><path d="M5 9v11h14V9"/><path d="M10 13h4"/></svg></span>
       <span class="ic-l">보관함</span>
     </a>
+    <button type="button" class="app-ic" id="statsOpen">
+      <span class="ic"><svg viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21v-8h4v8M10 21V4h4v17M15 21v-12h4v12"/></svg></span>
+      <span class="ic-l">통계</span>
+    </button>
     <a class="app-ic" href="note.html#backup">
       <span class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 16v5h16v-5"/></svg></span>
       <span class="ic-l">전체 백업</span>
@@ -114,6 +110,7 @@
 <script src="config.js"></script>
 <script src="version.js"></script>
 <script src="notice.js"></script>
+<script src="stats.js"></script>
 <script src="home.js"></script>
 </body>
 </html>

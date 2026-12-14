@@ -70,25 +70,34 @@
   }
 
   /* ---------- 쌓인 양: 단어 · 문장 · 학습지 ---------- */
-  // 단어 = 학습지에 적은 단어 (같은 단어는 하나). 문장 = 학습지마다 적은 문장 합계.
+  let myWords = new Map(); // 내 단어: 한자 → 외움 (통계 창에도 넘김)
+  // 단어 = 학습지에 적은 단어 (같은 단어는 하나). 외움 = 그중 외움 체크된 단어. 문장 = 학습지마다 적은 문장 합계.
   // 서버 사이트는 오래된 기록 내용을 이 기기에 두지 않으므로 서버 목록의 단어 목록(hz)·문장 수(sents)를 씁니다.
+  // 외움은 app.js처럼 한자마다 하나인 marks를 따르고, marks에 없는 단어만 학습지 안의 known 칸을 봅니다.
   {
     const lid = meta.lid || '';
     const cur = data.session?.archiveId || '';
     const others = library.filter((x) => x && !(lid && (x.lid || x.lesson?.meta?.lid) === lid) && x.id !== cur);
     const sents = count(lesson.sentences, 'zh') + others.reduce((n, x) => n + (x.lesson ? count(x.lesson.sentences, 'zh') : Number(x.sents) || 0), 0);
-    const hz = new Set();
-    const addWords = (L) => list(L?.words).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) hz.add(h); });
+    const copies = new Map(); // 한자 → 학습지 안의 known 칸 (서버 목록의 hz만 있으면 false)
+    const addWord = (h, known) => { h = String(h ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!known); };
+    const addWords = (L) => list(L?.words).forEach((w) => addWord(w?.hanzi, w?.known));
     addWords(lesson);
-    others.forEach((x) => (x.lesson ? addWords(x.lesson) : list(x.hz).forEach((h) => hz.add(String(h)))));
-    const wordN = hz.size;
+    others.forEach((x) => (x.lesson ? addWords(x.lesson) : list(x.hz).forEach((h) => addWord(h, false))));
+    const marks = data.marks && typeof data.marks === 'object' ? data.marks : {};
+    myWords = new Map([...copies].map(([h, known]) => [h, marks[h] ? marks[h].k === 1 : known]));
+    const wordN = myWords.size;
+    const knownN = [...myWords.values()].filter(Boolean).length;
     const sheets = library.filter((x) => x && x.kind !== 'vocab').length;
-    const parts = [['단어', wordN], ['문장', sents], ['학습지', sheets]].filter(([, n]) => n > 0);
+    const parts = [['단어', wordN], ['외움', knownN], ['문장', sents], ['학습지', sheets]].filter(([, n]) => n > 0);
     if (parts.length) {
       $('#stats').innerHTML = parts.map(([l, n]) => `${l} <b>${n.toLocaleString()}</b>`).join('<span>·</span>');
       $('#stats').hidden = false;
     }
   }
+  // 통계 창 (stats.js): 바로 가기 아이콘과 쌓인 양 줄에서 엽니다.
+  $('#statsOpen').addEventListener('click', () => openStats(myWords));
+  $('#stats').addEventListener('click', () => openStats(myWords));
 
   /* ---------- 처음 온 사람 안내 ---------- */
   const welcomeKey = KEY + '.welcomed';

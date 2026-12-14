@@ -1257,9 +1257,30 @@ body.is-ios .ios-only { display: inline; }
 .home-enter-go svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: square; }
 
 /* 쌓인 양 한 줄 */
-.home-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 12px; padding: 0 2px; font-size: 13px; color: var(--muted); }
+.home-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 12px; padding: 0 2px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; text-align: left; cursor: pointer; }
+.home-stats[hidden] { display: none; }
 .home-stats b { font: 600 15px var(--mono); color: var(--ink); }
 .home-stats span { color: #bbb; }
+@media (hover: hover) { .home-stats:hover b { text-decoration: underline; text-decoration-color: var(--banana); text-decoration-thickness: 3px; } }
+
+/* 통계 창 (stats.js) */
+.stats-dialog { width: min(460px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; }
+.stats-dialog h4 { margin: 16px 0 8px; font-size: 13px; }
+.st-sum { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.st-sum b { font: 600 20px var(--mono); color: var(--ink); }
+.st-sum span { color: #bbb; }
+.st-row { display: grid; grid-template-columns: 40px 1fr 104px; align-items: center; gap: 10px; margin: 8px 0; font-size: 13px; }
+.st-l { font-weight: 700; color: var(--ink); }
+.st-bar { display: flex; height: 16px; border: 2px solid var(--ink); background: var(--paper); overflow: hidden; }
+.st-bar i { display: block; height: 100%; }
+.st-k { background: var(--banana); }
+.st-w { background: repeating-linear-gradient(135deg, var(--ink) 0 1.5px, transparent 1.5px 6px); opacity: .45; }
+.st-n { text-align: right; font: 400 12px var(--mono); color: var(--muted); }
+.st-n b { font-weight: 600; font-size: 13px; color: var(--ink); }
+.st-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 12px 0 0; font-size: 12px; color: var(--muted); }
+.st-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.st-legend i { display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--ink); }
+.st-note { margin: 8px 0 14px; font-size: 12px; color: var(--muted); }
 
 /* 아이콘 바로 가기 */
 .home-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px 8px; margin-top: 26px; }

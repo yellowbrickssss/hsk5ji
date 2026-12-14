@@ -5678,14 +5678,13 @@ if ('speechSynthesis' in window) speechSynthesis.getVoices(); // 일부 브라�
 /* ========================= 시작 ========================= */
 // 홈(index.html)의 버튼은 note.html#collect 처럼 열 화면을 주소 뒤에 붙여 보냅니다.
 // 서버 확인이 끝난 뒤(접속 창이 떠 있으면 닫힌 뒤) 한 번만 실행하고, 주소에서는 지웁니다.
-const START_ACTIONS = { new: ['new'], collect: ['collect'], wrong: ['collect', 'wrong'], shelf: ['toggle-shelf'], settings: ['settings'], backup: ['save-full'], study: ['mode', 'study'] };
+const START_ACTIONS = { new: ['new'], collect: ['collect'], shelf: ['toggle-shelf'], settings: ['settings'], backup: ['save-full'], study: ['mode', 'study'] };
 function runStartAction() {
   const go = decodeURIComponent(location.hash.slice(1));
   if (!go) return;
   const key = $('#keyDialog');
   if (key && key.open) { key.addEventListener('close', () => setTimeout(runStartAction, 300), { once: true }); return; }
   history.replaceState(null, '', location.pathname + location.search);
-  if (go === 'vocab') return; // 단어 학습지: 학습지만 열고 드롭다운은 열지 않음
   if (go === 'shelf' && ui.shelfOpen) return; // 이미 열려 있음
   const act = START_ACTIONS[go];
   if (act) handleAction(act[0], act[1]);
