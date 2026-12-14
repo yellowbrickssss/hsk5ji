@@ -2777,6 +2777,7 @@ async function startCollect(view = 'all') {
   ui.mode = 'study';
   ui.wordOrder = null;
   ui.collectAll = false;
+  ui.card = null; // 카드 묶음은 이번에 모은 단어로 새로
   ui.collectDone = false;
   ui.collectView = COLLECT_VIEWS.includes(view) ? view : 'all';
   syncText = view === 'wrong' ? '오답 복습 중' : '모아 복습 중';
@@ -2849,18 +2850,23 @@ function collectReading() {
   const items = list.map(({ q, i }, n) => ctx(q) + readingQuestion(q, i, n, wrongToggle(`reading.questions.${i}`, q))).join('');
   return section('sec-read', '03', '독해 오답', `阅读 · ${list.length}문항`, items);
 }
+// 모아 복습에 보이는 단어: 기본은 모아 복습을 열 때 못 외운 단어, 「외운 단어도 보기」면 전부
+const collectWords = () => vocabList().filter((x) => ui.collectAll || !x.w._known0);
 function collectView() {
-  const all = state.words.map((w, i) => ({ w, i })).filter((x) => has(x.w.hanzi));
-  // 기본은 모아 복습을 열 때 못 외운 단어. 외운 단어도 함께 보고 체크를 풀 수 있습니다.
+  const all = vocabList();
+  // 외운 단어도 함께 보고 체크를 풀 수 있습니다.
   const knownBefore = all.filter((x) => x.w._known0).length;
-  const words = ui.collectAll ? all : all.filter((x) => !x.w._known0);
+  const words = collectWords();
+  const card = !!ui.collectCard && !printing;
   const toggle = knownBefore && !printing
-    ? `<div class="word-tools no-print vocab-filter"><label class="tb-check dark"><input type="checkbox" data-ui="collectAll" data-rerender${ui.collectAll ? ' checked' : ''}> 외운 단어도 보기 (${knownBefore}개) · 체크를 풀면 다시 못 외운 단어가 됩니다</label></div>`
+    ? `<label class="tb-check dark"><input type="checkbox" data-ui="collectAll" data-rerender${ui.collectAll ? ' checked' : ''}> 외운 단어도 보기 (${knownBefore}개)${card ? '' : ' · 체크를 풀면 다시 못 외운 단어가 됩니다'}</label>`
     : '';
-  const wsec = all.length
-    ? section('sec-words', '01', ui.collectAll ? '단어 전체' : '못 외운 단어', `生词 · ${words.length}개`,
-      toggle + (words.length ? `${wordTools()}${studyWordTable('words', orderedWords(words))}` : empty('못 외운 단어가 없습니다')))
-    : '';
+  const seg = printing ? '' : `<span class="seg"><button class="mini${card ? '' : ' on'}" data-action="collect-card" data-arg="">목록</button><button class="mini${card ? ' on' : ''}" data-action="collect-card" data-arg="1">카드</button></span>`;
+  const tools = seg || toggle ? `<div class="word-tools no-print vocab-filter">${seg}${toggle}</div>` : '';
+  const wsec = !all.length ? ''
+    : card ? vocabCard(words, tools, '01')
+    : section('sec-words', '01', ui.collectAll ? '단어 전체' : '못 외운 단어', `生词 · ${words.length}개`,
+      tools + (words.length ? `${wordTools()}${studyWordTable('words', orderedWords(words))}` : empty('못 외운 단어가 없습니다')));
   const qs = [...state.listening, ...state.reading.questions];
   const ws = state.writing.filter((w) => w._grade0 && has(w.prompt));
   const nWrong = qs.filter((q) => q._wrong0 !== false).length + ws.length;
@@ -2944,9 +2950,12 @@ function addVocabWord(form) {
   focusVocabAdd();
 }
 const vocabList = () => state.words.map((w, i) => ({ w, i })).filter((x) => has(x.w.hanzi));
+// 카드로 외우기: 단어 학습지의 「카드로 외우기」 탭, 모아 복습의 「카드」
+const cardOn = () => (isVocab() && ui.vocabTab === 'card') || (isCollecting() && !!ui.collectCard);
+const deckSource = () => (isCollecting() ? collectWords() : vocabList());
 // 카드 묶음: 못 외운 단어(없으면 전체)를 섞어서. 단어 위치가 바뀌어도 되도록 한자로 기억합니다.
 function buildDeck(onlyKeys) {
-  const list = vocabList();
+  const list = deckSource();
   let pick = onlyKeys ? list.filter((x) => onlyKeys.includes(x.w.hanzi.trim())) : list.filter((x) => !isKnown(x.w));
   if (!pick.length) pick = list;
   const keys = pick.map((x) => x.w.hanzi.trim());
@@ -2959,7 +2968,8 @@ function buildDeck(onlyKeys) {
 const cardWord = (key) => state.words.find((w) => String(w.hanzi ?? '').trim() === key);
 function deckValid() {
   const c = ui.card;
-  return !!c && Array.isArray(c.keys) && c.keys.length > 0 && c.keys.every((k) => cardWord(k));
+  const keys = new Set(deckSource().map((x) => x.w.hanzi.trim()));
+  return !!c && Array.isArray(c.keys) && c.keys.length > 0 && c.keys.every((k) => keys.has(k));
 }
 function vocabTabs(list) {
   const known = list.filter((x) => isKnown(x.w)).length;
@@ -2994,8 +3004,9 @@ function vocabStudy(list) {
     : shown.length ? wordTools() + tools + studyWordTable('words', orderedWords(shown)) : tools + empty('모두 외웠습니다');
   return section('sec-words', 'W', '목록으로 외우기', `生词 · ${shown.length}개`, body);
 }
-function vocabCard(list) {
-  if (!list.length) return section('sec-words', 'W', '카드로 외우기', '卡片', empty('단어 없음'));
+// lead: 제목 아래 맨 위에 넣을 도구 (모아 복습의 「목록 · 카드」) · no: 제목 번호
+function vocabCard(list, lead = '', no = 'W') {
+  if (!list.length) return section('sec-words', no, '카드로 외우기', '卡片', lead + empty('단어 없음'));
   if (!deckValid()) buildDeck();
   const c = ui.card;
   const ko = ui.wordDir === 'ko';
@@ -3007,8 +3018,8 @@ function vocabCard(list) {
     const marks = Object.values(c.marks);
     const yes = marks.filter((v) => v === 'yes').length;
     const again = c.keys.filter((k) => c.marks[k] === 'no');
-    return section('sec-words', 'W', '카드로 외우기', `卡片 · ${c.keys.length}장`,
-      `<div class="vcard vc-done"><p class="vc-big">한 바퀴 끝!</p><p class="vc-sub">이번 바퀴 외움 <b>${yes}</b> · 아직 <b>${again.length}</b></p></div>
+    return section('sec-words', no, '카드로 외우기', `卡片 · ${c.keys.length}장`,
+      `${lead}<div class="vcard vc-done"><p class="vc-big">한 바퀴 끝!</p><p class="vc-sub">이번 바퀴 외움 <b>${yes}</b> · 아직 <b>${again.length}</b></p></div>
       <div class="vc-tools">${again.length ? `<button class="mini on" data-action="card-again">아직인 ${again.length}개만 다시</button>` : ''}<button class="mini" data-action="card-restart">못 외운 단어로 새로 섞기</button><button class="mini ghost" data-action="card-all">전체 다시</button></div>`);
   }
   const w = cardWord(c.keys[c.pos]);
@@ -3023,8 +3034,8 @@ function vocabCard(list) {
       ${has(w.example) ? `<p class="vc-ex zh">${exHtml(w)}${sayBtn(`words.${i}.example`)}</p>` : ''}
     </div>`;
   const pct = Math.round((c.pos / c.keys.length) * 100);
-  return section('sec-words', 'W', '카드로 외우기', `卡片 · ${c.pos + 1} / ${c.keys.length}`,
-    `<div class="word-tools no-print">${dirSeg}<button class="mini ghost" data-action="card-restart">새로 섞기</button></div>
+  return section('sec-words', no, '카드로 외우기', `卡片 · ${c.pos + 1} / ${c.keys.length}`,
+    `${lead}<div class="word-tools no-print">${dirSeg}<button class="mini ghost" data-action="card-restart">새로 섞기</button></div>
     <div class="vc-progress"><span style="width:${pct}%"></span></div>
     <div class="vcard${c.flip ? ' flipped' : ''}${isKnown(w) ? ' was-known' : ''}" data-action="card-flip" role="button" tabindex="0" aria-label="카드 뒤집기">
       <span class="vc-no">${c.pos + 1} / ${c.keys.length}${isKnown(w) ? ' · 외운 단어' : ''}</span>
@@ -5443,6 +5454,12 @@ function handleAction(action, arg) {
       render();
       if (arg === 'input') focusVocabAdd();
       break;
+    case 'collect-card': // 모아 복습 단어: 목록 / 카드
+      ui.collectCard = !!arg;
+      if (ui.collectCard && !deckValid()) buildDeck();
+      persist();
+      render();
+      break;
     case 'card-flip':
       if (!ui.card) return;
       ui.card.flip = !ui.card.flip;
@@ -5477,7 +5494,7 @@ function handleAction(action, arg) {
       render();
       break;
     case 'card-all':
-      buildDeck(vocabList().map((x) => x.w.hanzi.trim()));
+      buildDeck(deckSource().map((x) => x.w.hanzi.trim()));
       persist();
       render();
       break;
@@ -5685,7 +5702,7 @@ document.addEventListener('keydown', (e) => {
 });
 // 카드로 외우기: Space 뒤집기 · ← 아직 · → 외웠음
 document.addEventListener('keydown', (e) => {
-  if (!isVocab() || ui.vocabTab !== 'card' || !ui.card || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (!cardOn() || !ui.card || e.altKey || e.ctrlKey || e.metaKey) return;
   if (e.target.closest('input, textarea, select, dialog') || document.querySelector('dialog[open]')) return;
   const act = { ' ': ['card-flip'], Enter: ['card-flip'], ArrowLeft: ['card-mark', 'no'], ArrowRight: ['card-mark', 'yes'] }[e.key];
   if (!act) return;
