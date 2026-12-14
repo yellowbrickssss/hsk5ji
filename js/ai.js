@@ -63,6 +63,7 @@ async function freeAddWords() {
   for (const x of aiList(state.free?.ai?.data?.better)) { const z = String(x.zh || '').trim(); if (info[z] && !x.py) Object.assign(info[z], { pos: '표현', ko: x.ko || info[z].ko }); }
   if (host !== state) return;
   appendAfterLast(state.words, words.map((w) => { const x = info[w] || {}; return { ...blank.word(), hanzi: w, pinyin: String(x.py || ''), pos: String(x.pos || ''), meaning: String(x.ko || '') }; }));
+  relearn(words);
   freeSel = new Set();
   freeOpen.words = true;
   persist();
@@ -1038,6 +1039,7 @@ async function genAddWords() {
       if (L.words.some((x) => x.hanzi === w)) continue;
       const x = info[w] || {};
       L.words.push({ ...blank.word(), hanzi: w, pinyin: String(x.py || ''), pos: String(x.pos || ''), meaning: String(x.ko || '') });
+      relearn([w]);
     }
   });
   gen.sel = new Set();

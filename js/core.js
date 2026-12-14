@@ -529,6 +529,17 @@ function setKnown(hanzi, known) {
   if (draftState) applyMarks(draftState);
   planMarksSync();
 }
+// 외운 단어를 새로 적으면(직접 입력·빠른 추가·붙여넣기·AI 단어 넣기) 다시 공부하는 것으로 보고 외움을 풉니다.
+// 지난 회차로 넘어옴·모아 복습·기록 열기·되돌리기·불러오기는 새로 적은 게 아니라 부르지 않습니다.
+// 푼 단어 수를 돌려줌
+function relearn(words) {
+  let n = 0;
+  for (const w of words) {
+    const k = typeof w === 'string' ? w.trim() : wordKey(w);
+    if (k && isKnown({ hanzi: k })) { setKnown(k, false); n++; }
+  }
+  return n;
+}
 /* 예전 기록의 체크(사본)를 marks로 옮겨 옵니다. marks에 없는 한자만, 최근 기록의 상태를 따릅니다.
    이렇게 옮긴 값의 시각은 '0:'으로 시작해 실제로 누른 체크(2026-…)보다 언제나 오래된 것으로 칩니다. */
 function adoptMarks() {

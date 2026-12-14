@@ -315,6 +315,7 @@ async function bulkApply(key) {
       return true;
     });
     appendAfterLast(state.words, fresh);
+    relearn(fresh);
     ui.wordOrder = null;
     ui.card = null;
     persist();
@@ -339,7 +340,7 @@ async function bulkApply(key) {
     while (at > 0 && !filled(list[at - 1])) at--;
     list.splice(at, list.length - at, ...add);
   } else setPath(state, path, rows);
-  if (key === 'words') ui.wordOrder = null;
+  if (key === 'words') { ui.wordOrder = null; relearn(how === 0 ? add : rows); }
   persist();
   render();
   setStatus(`${cfg.name} ${add.length}개를 ${how === 0 ? '덧붙였습니다' : '넣었습니다'}${add.length < rows.length ? ` · 이미 있는 ${rows.length - add.length}개 제외` : ''}`);

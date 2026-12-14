@@ -631,6 +631,7 @@ function addVocabWord(form) {
   }
   const word = { ...blank.word(), hanzi, pinyin: numToTone(get('pinyin')), pos: get('pos'), meaning: get('meaning'), example: get('example') };
   const at = appendAfterLast(state.words, [word]);
+  relearn([word]);
   ui.wordOrder = null;
   ui.card = null;
   scheduleSave();

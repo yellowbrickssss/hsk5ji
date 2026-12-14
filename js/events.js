@@ -148,6 +148,12 @@ document.addEventListener('keydown', (e) => {
     if (f) { f.focus(); const n = f.value.length; try { f.setSelectionRange(n, n); } catch (x) {} }
   }
 });
+// 단어 칸에 한자를 적고 칸을 떠나면(확정) 외운 단어였어도 다시 공부하는 단어로 (relearn)
+document.addEventListener('change', (e) => {
+  const path = e.target.dataset?.bind;
+  if (!path || !/^words\.\d+\.hanzi$/.test(path)) return;
+  if (relearn([e.target.value])) { persist(); renderWhenIdle(); }
+});
 // 선택 체크 칸
 document.addEventListener('change', (e) => {
   const i = e.target.dataset?.pick;
