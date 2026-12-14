@@ -77,7 +77,9 @@
   // 서버 없이 쓰는 사이트: 이 기기 기록이 원본이므로 그것으로 셉니다.
   const onServer = get(KEY + '.server') === '1';
   let myWords = null; // 내 단어: 한자 → 외움 (통계 창에 넘김). 아직 못 셌으면 null
-  const hzOf = (L) => list(L?.words).map((w) => String(w?.hanzi ?? '').trim()).filter(Boolean);
+  // 단어 = 단어 + 지난 회차 단어 (모아 복습·api.php archiveMeta와 같은 기준)
+  const wordsOf = (L) => [...list(L?.words), ...list(L?.review)];
+  const hzOf = (L) => wordsOf(L).map((w) => String(w?.hanzi ?? '').trim()).filter(Boolean);
 
   // sheets: [{hz, sents}] · known(한자) → 외움
   function tally(sheets, sheetN, known) {
@@ -87,13 +89,16 @@
     $('#stats').innerHTML = parts.map(([l, n]) => `${l} <b>${n.toLocaleString()}</b>`).join('<span>·</span>');
     $('#stats').hidden = !parts.length;
   }
-  // 서버 기록: 서버 학습지 + 보관함 목록(기록마다 hz·sents). 외움은 서버 marks만 봅니다.
+  // 서버 기록: 서버 학습지 + 보관함 목록(기록마다 hz·kn·sents).
+  // 외움은 app.js isKnown과 같은 기준: 서버 marks, marks에 없는 단어만 기록 안의 외움 칸(kn)
   function serverCount(srv) {
     const sheet = (m) => ({ hz: list(m.hz), sents: Number(m.sents) || 0 });
     const slotLid = srv.lesson?.lid || '';
     const others = srv.library.filter((m) => !(slotLid && m.lid === slotLid)); // 같은 학습지의 보관본은 서버 학습지가 대신함
+    const sheets = [...(srv.lesson ? [srv.lesson] : []), ...others];
+    const kn = new Set(sheets.flatMap((m) => list(m.kn)));
     const marks = srv.marks && typeof srv.marks === 'object' ? srv.marks : {};
-    tally([...(srv.lesson ? [sheet(srv.lesson)] : []), ...others.map(sheet)], srv.library.filter((m) => m.kind !== 'vocab').length, (h) => marks[h]?.k === 1);
+    tally(sheets.map(sheet), srv.library.filter((m) => m.kind !== 'vocab').length, (h) => (marks[h] ? marks[h].k === 1 : kn.has(h)));
   }
   // 이 기기 기록 (서버 없이 쓰는 사이트): app.js처럼 한자마다 하나인 marks, marks에 없는 단어만 known 칸
   function localCount() {
@@ -104,7 +109,7 @@
     const all = [...lessons, ...others];
     const marks = data.marks && typeof data.marks === 'object' ? data.marks : {};
     const copies = new Map();
-    all.forEach((L) => list(L.words).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!w.known); }));
+    all.forEach((L) => wordsOf(L).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!w.known); }));
     tally(all.map((L) => ({ hz: hzOf(L), sents: count(L.sentences, 'zh') })), library.filter((x) => x && x.kind !== 'vocab').length, (h) => (marks[h] ? marks[h].k === 1 : !!copies.get(h)));
   }
   function serverKey() {
@@ -177,7 +182,7 @@
   if (location.hash === '#notice') { // 예전 학습지 메뉴 링크 · 북마크
     history.replaceState(null, '', location.pathname + location.search);
     openNotice();
-  } else if (seen !== APP_VERSION) {
+  } else if (seen !== APP_VERSION || moved) { // 예전 주소에서는 열 때마다
     if (isNew && !seen && !moved) set(noticeKey, APP_VERSION);
     else setTimeout(openNotice, 500);
   }

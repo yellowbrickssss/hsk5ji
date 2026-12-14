@@ -473,6 +473,7 @@ let marksPulled = false, marksBusy = false, marksTimer = null;
 const marksMigratedKey = CONFIG.storageKey + '.marksMigrated';
 const marksMigrated = () => { try { return !!localStorage.getItem(marksMigratedKey); } catch (e) { return false; } };
 const wkey = (w) => String(w?.hanzi ?? '').trim();
+const validMarkKey = (k) => new TextEncoder().encode(k).length <= 1000; // api.php ?words와 같은 한도
 const validMark = (m) => !!m && typeof m === 'object' && (m.k === 0 || m.k === 1) && typeof m.at === 'string' && m.at.length > 0 && m.at.length <= 64;
 function isKnown(w) {
   const m = marks[wkey(w)];
@@ -532,7 +533,8 @@ async function syncMarks() {
   marksBusy = true;
   try {
     const put = {};
-    for (const k of marksPending) if (validMark(marks[k])) put[k] = marks[k];
+    for (const k of marksPending) if (validMark(marks[k]) && validMarkKey(k)) put[k] = marks[k];
+    for (const k of marksPending) if (!validMarkKey(k)) marksPending.delete(k); // 서버가 받지 않는 한자 칸 (너무 긴 글)
     const data = await api({ put }, 'words');
     for (const k of Object.keys(put)) if (marks[k] && marks[k].at === put[k].at) marksPending.delete(k);
     let changed = false;
@@ -562,7 +564,18 @@ async function syncMarks() {
     if (marksPending.size) planMarksSync(first ? 300 : 3000);
   } catch (err) {
     if (err.status === 401) authLost();
+    else marksFailed(err);
   } finally { marksBusy = false; }
+}
+// 외움 체크를 서버에 올리지 못함: 홈·통계는 서버 기록으로 세므로 그 체크가 빠집니다. 페이지마다 한 번 원인과 함께 알림.
+let marksFailShown = false;
+function marksFailed(err) {
+  if (marksFailShown || !marksPending.size) return;
+  marksFailShown = true;
+  const cause = err.name === 'AbortError' ? '서버 응답이 10초 넘게 없음'
+    : err.status ? `서버 응답 ${err.status}${err.message ? ` (${err.message})` : ''}`
+    : '서버에 연결하지 못함';
+  alert(`외움 체크 ${marksPending.size}개를 서버에 올리지 못했습니다. 이 기기에는 남아 있고 다음에 다시 올립니다.\n\n원인: ${cause}`);
 }
 
 /* ========================= 보관함 ========================= */
@@ -690,6 +703,23 @@ async function fetchEntry(id) {
   }
 }
 // 보관함 기록 중 내용이 이 기기에 없는 것을 서버에서 모두 받아 옵니다.
+// 보관함 전체를 보는 화면(모아 복습·예문 모아보기·받아쓰기·전체 백업)은 열기 전에 서버의 최신 학습지·보관함 목록·외움 상태를 받습니다.
+// 기기에 남은 사본은 그 기기에서 마지막으로 받은 때에 멈춰 있어서, 그대로 세면 기기마다 결과가 다릅니다.
+async function loadEverything(quiet = false) {
+  if (web && navigator.onLine) {
+    setStatus('서버 기록 받는 중');
+    await waitIdle(() => busy);
+    if (canSyncLesson()) { clearTimeout(syncTimer); due = 0; await syncLesson(); }
+    await waitIdle(() => archiveBusy);
+    await syncArchive(!quiet);
+    await waitIdle(() => marksBusy);
+    clearTimeout(marksTimer);
+    await syncMarks();
+  }
+  const ok = await loadAllEntries(quiet);
+  if (ok) setStatus(syncText);
+  return ok;
+}
 async function loadAllEntries(quiet = false) {
   const missing = library.filter((x) => !x.lesson).map((x) => x.id);
   if (!missing.length) return true;
@@ -923,7 +953,7 @@ async function api(payload, target = 'lesson') {
     const opts = { signal: ctl.signal, cache: 'no-store', redirect: 'error', headers };
     if (payload) Object.assign(opts, { method: 'POST', body: JSON.stringify(payload) }, { headers: { ...headers, 'Content-Type': 'application/json' } });
     const res = await fetch(target === 'lesson' ? './api.php' : `./api.php?${target}=1`, opts);
-    if (!res.ok) throw Object.assign(new Error(), { status: res.status });
+    if (!res.ok) throw Object.assign(new Error((await res.json().catch(() => null))?.error || ''), { status: res.status });
     if (res.headers.get('X-Lesson-API') !== '1') throw new Error();
     if (!payload && res.status === 204) return null;
     const data = await res.json();
@@ -1273,7 +1303,7 @@ function setBackupInfo(patch) {
 }
 async function saveFullBackup() {
   if (isVocab()) saveReviewResult(true);
-  if (!(await loadAllEntries())) return;
+  if (!(await loadEverything())) return;
   const lesson = isReviewing() && draftState ? draftState : state;
   download(`중국어노트_전체백업_${today()}.json`, {
     app: 'zh-notepad', version: 2, kind: 'full', savedAt: new Date().toISOString(),
@@ -2264,7 +2294,7 @@ function dictGather() {
 const dictKey = (s) => [...String(s ?? '')].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
 let dict = null; // { here, all, scope, pos, typed: Map, checked: Set }
 async function openDictation() {
-  if (library.some((x) => !x.lesson) && !(await loadAllEntries())) return;
+  if (!(await loadEverything())) return;
   setStatus(syncText);
   const { here, all } = dictGather();
   dict = { here, all, scope: here.length ? 'here' : 'all', pos: 0, typed: new Map(), checked: new Set() };
@@ -2357,7 +2387,7 @@ function exGather() {
 }
 let exr = null; // { all, scope: 'all'|'todo', order: [all의 번호] | null, pos, open }
 async function openExamples() {
-  if (library.some((x) => !x.lesson) && !(await loadAllEntries())) return;
+  if (!(await loadEverything())) return;
   setStatus(syncText);
   exr = { all: exGather(), scope: 'todo', order: null, pos: 0, open: false };
   if (!exList().length) exr.scope = 'all';
@@ -2661,9 +2691,10 @@ function collectLesson() {
       L[key].forEach((w, i) => {
         const k = String(w.hanzi ?? '').trim();
         if (!k) return;
-        // 외운 단어도 모아 두고(「외운 단어도 보기」), 외움 여부는 단어마다 하나인 상태를 따릅니다.
+        // 외운 단어도 모아 두고(「외운 단어도 보기」), 외움 여부는 단어마다 하나인 상태(isKnown)를 따릅니다.
         const known = isKnown(w);
         if (!words.has(k)) words.set(k, { ...blank.word(), ...w, known, _known0: known, from: w.from || date, _src: [] });
+        else if (known && !words.get(k).known) Object.assign(words.get(k), { known, _known0: known }); // marks에 없는 단어: 사본 하나라도 체크면 외움 (홈 통계와 같은 기준)
         words.get(k)._src.push({ id: e.id, path: `${key}.${i}` });
       });
     }
@@ -2701,7 +2732,7 @@ async function startCollect(view = 'all') {
   if (isReviewing()) closeReviewSession();
   vocabFlush(); // 보관 기록을 편집하던 중이면 남은 변경을 먼저 저장
   if (!library.length && !hasContent()) { alert('보관함에 기록이 없습니다.'); return; }
-  if (!(await loadAllEntries())) return;
+  if (!(await loadEverything())) return;
   const lesson = collectLesson();
   const nWords = lesson.words.filter((w) => !w.known).length;
   const nWrong = [...lesson.listening, ...lesson.reading.questions].filter((q) => q.wrong).length
@@ -4063,7 +4094,7 @@ async function genGo() {
 }
 // 오답 변주: 모아 복습과 같은 오답(듣기·독해 문항, ✕·△ 쓰기) 가운데 하나. 방금 쓴 것은 되도록 피함
 async function genWrongPick() {
-  await loadAllEntries(true);
+  await loadEverything(true);
   const L = collectLesson();
   const cut = (t, n) => String(t ?? '').slice(0, n);
   const pool = [

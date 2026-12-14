@@ -1035,19 +1035,19 @@ if (isset($_GET['stats']) && $method === 'GET') {
     if ($note !== null) {
         $m = archiveMeta((object) ['id' => '', 'title' => '', 'date' => '', 'savedAt' => $note->savedAt, 'lesson' => $note->lesson]);
         $lid = $note->lesson->meta->lid ?? '';
-        $lesson = ['savedAt' => $note->savedAt, 'lid' => is_string($lid) ? $lid : '', 'hz' => $m->hz, 'sents' => $m->sents];
+        $lesson = ['savedAt' => $note->savedAt, 'lid' => is_string($lid) ? $lid : '', 'hz' => $m->hz, 'kn' => $m->kn, 'sents' => $m->sents];
     }
     $adir = $dir . '/archive';
     $index = readJsonFile($adir . '/index.json');
     $library = [];
     foreach (is_array($index) ? $index : [] as $m) {
         if (!is_object($m) || !is_string($m->id ?? null) || !preg_match('/^arc_[a-z0-9]+$/D', $m->id)) continue;
-        if (!isset($m->sents, $m->hz)) { // 아직 채우지 않은 예전 목록
+        if (!isset($m->sents, $m->hz, $m->kn)) { // 아직 채우지 않은 예전 목록
             $e = readJsonFile("$adir/{$m->id}.json");
             if (!is_object($e)) continue;
             $m = archiveMeta($e);
         }
-        $library[] = ['id' => $m->id, 'savedAt' => $m->savedAt, 'kind' => $m->kind ?? '', 'lid' => $m->lid ?? '', 'hz' => $m->hz, 'sents' => $m->sents];
+        $library[] = ['id' => $m->id, 'savedAt' => $m->savedAt, 'kind' => $m->kind ?? '', 'lid' => $m->lid ?? '', 'hz' => $m->hz, 'kn' => $m->kn, 'sents' => $m->sents];
     }
     $marks = readJsonFile($dir . '/words.json');
     echo json_encode(['lesson' => $lesson, 'library' => $library, 'marks' => is_object($marks) ? $marks : (object) []], JSON_UNESCAPED_UNICODE);
@@ -1111,10 +1111,16 @@ function archiveMeta($e) {
     $n = 0;
     foreach ((array) ($e->lesson->sentences ?? []) as $s) if (is_object($s) && trim((string) ($s->zh ?? '')) !== '') $n++;
     $meta['sents'] = $n;
-    // 적은 단어(한자) 목록: 홈 화면에서 기기마다 같은 단어 수를 세도록 (같은 단어는 하나)
-    $hz = [];
-    foreach ((array) ($e->lesson->words ?? []) as $w) if (is_object($w) && ($h = trim((string) ($w->hanzi ?? ''))) !== '') $hz[$h] = 1;
+    // 적은 단어(한자) 목록: 단어 + 지난 회차 단어, 같은 단어는 하나 (모아 복습이 모으는 단어와 같은 기준)
+    // kn: 그중 기록 안의 외움 칸이 체크된 한자 (외움 상태 marks에 없는 단어만 이것을 봄, 앱의 isKnown과 같은 기준)
+    $hz = []; $kn = [];
+    foreach (array_merge((array) ($e->lesson->words ?? []), (array) ($e->lesson->review ?? [])) as $w) {
+        if (!is_object($w) || ($h = trim((string) ($w->hanzi ?? ''))) === '') continue;
+        $hz[$h] = 1;
+        if (!empty($w->known)) $kn[$h] = 1;
+    }
     $meta['hz'] = array_map('strval', array_keys($hz));
+    $meta['kn'] = array_map('strval', array_keys($kn));
     return (object) $meta;
 }
 
@@ -1135,8 +1141,9 @@ if (isset($_GET['words'])) {
     $changed = false;
     foreach (get_object_vars($put) as $k => $m) {
         $k = (string) $k;
-        if ($k === '' || strlen($k) > 100 || !is_object($m) || !in_array($m->k ?? null, [0, 1], true)
-            || !is_string($m->at ?? null) || $m->at === '' || strlen($m->at) > 64) failRequest(400, 'Invalid word mark');
+        // 잘못된 항목 하나 때문에 나머지 체크까지 못 올리지 않도록 그 항목만 건너뜀 (앱의 validMark·MARK_KEY_MAX와 같은 기준)
+        if ($k === '' || strlen($k) > 1000 || !is_object($m) || !in_array($m->k ?? null, [0, 1], true)
+            || !is_string($m->at ?? null) || $m->at === '' || strlen($m->at) > 64) continue;
         $cur = $all[$k] ?? null;
         if (!is_array($cur) || !is_string($cur['at'] ?? null) || strcmp($m->at, $cur['at']) > 0) {
             $all[$k] = ['k' => $m->k, 'at' => $m->at];
@@ -1221,7 +1228,7 @@ if (isset($_GET['archive'])) {
         // 문장 수가 없는 예전 목록은 한 번만 채웁니다
         $fill = false;
         foreach ($index as $i => $m) {
-            if (!is_object($m) || (isset($m->sents) && isset($m->hz)) || !$validId($m->id ?? null)) continue;
+            if (!is_object($m) || (isset($m->sents, $m->hz, $m->kn)) || !$validId($m->id ?? null)) continue;
             $e = readJsonFile("$adir/{$m->id}.json");
             if (is_object($e)) { $index[$i] = archiveMeta($e); $fill = true; }
         }
