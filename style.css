@@ -1162,34 +1162,14 @@ body:not(.has-server) .server-only { display: none; }
 }
 .kind-tag.dup-tag { --tag: #c62828; --tag-ink: #fff; }
 
-/* ---------- 개발자 안내 창 ---------- */
-.notice-dialog { width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow: auto; }
-.notice-body p { margin: 0 0 10px; font-size: 14px; line-height: 1.7; }
-.notice-body .notice-quote { padding: 6px 10px; border-left: 4px solid var(--banana); background: var(--banana-soft); font-weight: 600; }
-.notice-news { margin: 14px 0 0; padding-top: 12px; border-top: 1px dashed var(--line); }
-.notice-news h4 { margin: 0 0 6px; font-size: 13px; }
-.notice-news h4 + ul + h4 { margin-top: 12px; }
-.notice-news ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
-.notice-news li { margin-bottom: 3px; }
-.notice-news { margin-top: 0; padding-top: 0; border-top: 0; }
-.notice-news li b { font-weight: 700; }
-.notice-more { margin: 10px 0 0; padding-top: 10px; border-top: 1px dashed var(--line); }
-.notice-more summary { cursor: pointer; font-size: 13px; font-weight: 600; }
-.notice-more[open] summary { margin-bottom: 8px; }
-.notice-more h4 { margin: 10px 0 6px; font-size: 13px; }
-.notice-more ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; }
-.notice-more li { margin-bottom: 3px; }
-.notice-body > p:first-of-type { margin-top: 14px; }
-.notice-body .notice-mail { margin-top: 14px; font-size: 13px; color: var(--muted); }
-.notice-body .notice-mail a { color: var(--ink); font-weight: 600; }
-.notice-moved { margin: 0 0 14px; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r); background: var(--banana); box-shadow: 3px 3px 0 var(--ink); }
-.notice-body .notice-moved p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
-.notice-body .notice-moved p:first-child b { font-size: 14px; }
-.notice-moved-tools { display: flex; gap: 6px; flex-wrap: wrap; }
-.notice-moved-tools a { text-decoration: none; }
-.notice-moved-tools .notice-moved-go { background: var(--ink); color: var(--banana); border-color: var(--ink); font-weight: 700; }
-@media (hover: hover) { .notice-moved-tools .notice-moved-go:hover { background: #fff; color: var(--ink); } }
-.notice-ver { margin: 4px 0 12px; padding-top: 10px; border-top: 1px dashed var(--line); font: 500 11px var(--mono); color: var(--muted); }
+/* ---------- 예전 주소 이사 안내 (홈) ---------- */
+.home-moved { margin: 20px 0 0; padding: 10px 12px; border: 2px solid var(--ink); border-radius: var(--r); background: var(--banana); box-shadow: 3px 3px 0 var(--ink); }
+.home-moved p { margin: 0 0 8px; font-size: 13px; line-height: 1.6; }
+.home-moved p:first-child b { font-size: 14px; }
+.home-moved-tools { display: flex; gap: 6px; flex-wrap: wrap; }
+.home-moved-tools a { text-decoration: none; }
+.home-moved-tools .home-moved-go { background: var(--ink); color: var(--banana); border-color: var(--ink); font-weight: 700; }
+@media (hover: hover) { .home-moved-tools .home-moved-go:hover { background: #fff; color: var(--ink); } }
 .set-ver a { color: var(--ink); font-weight: 600; }
 
 /* =========================================================
@@ -1475,7 +1455,7 @@ body.share-mode .save-status { margin-left: auto; }
   html.light .key-dialog::backdrop { background: rgba(0, 0, 0, .28); }
   html.light .key-dialog h3 { background: #fafafa; color: var(--ink); border-bottom: 1px solid var(--edge); }
   html.light .key-dialog h3::before { color: var(--accent-text); }
-  html.light .notice-moved { border: 1px solid var(--edge); box-shadow: none; }
+  html.light .home-moved { border: 1px solid var(--edge); box-shadow: none; }
 
   html.light .tb-tab { border-color: transparent; }
   html.light .tb-tab.on, html.light .tb-more[open] > .tb-tab { border-bottom-color: var(--banana); }

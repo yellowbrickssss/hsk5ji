@@ -171,20 +171,11 @@
   }
   $('#status').innerHTML = status;
 
-  /* ---------- 개발자 안내 · 버전 ---------- */
-  // 창 자체는 notice.js (학습지에서도 같은 창을 띄움). 홈에서는 새 버전이 나오면 한 번 띄웁니다.
-  // 처음 온 사람에게는 띄우지 않고 (첫 화면은 시작 안내), 버전만 기억합니다. 예전 주소에서는 처음 온 사람에게도 띄움.
-  const noticeKey = KEY + '.noticeSeen';
+  /* ---------- 버전 · 예전 주소 이사 안내 ---------- */
   $('#ver').textContent = `${APP_VERSION} · ${APP_UPDATED}`;
-  $('#noticeOpen').addEventListener('click', openNotice);
-  const moved = typeof MOVED_FROM === 'string' && location.hostname === MOVED_FROM;
-  const seen = get(noticeKey) || '';
-  if (location.hash === '#notice') { // 예전 학습지 메뉴 링크 · 북마크
-    history.replaceState(null, '', location.pathname + location.search);
-    openNotice();
-  } else if (seen !== APP_VERSION || moved) { // 예전 주소에서는 열 때마다
-    if (isNew && !seen && !moved) set(noticeKey, APP_VERSION);
-    else setTimeout(openNotice, 500);
+  if (typeof MOVED_FROM === 'string' && location.hostname === MOVED_FROM) {
+    $('#movedGo').href = MOVED_TO + location.pathname;
+    $('#moved').hidden = false;
   }
 
   // 학습지에서 「뒤로」로 돌아오면 저장해 둔 옛 화면이 보이므로 새로 읽음

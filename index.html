@@ -36,6 +36,13 @@
     <div class="dday" id="dday"></div>
   </header>
 
+  <!-- 예전 주소(hsk5ji.netlify.app)에서만 보임 (version.js MOVED_FROM) -->
+  <section class="home-moved" id="moved" hidden>
+    <p><b>새 주소로 옮겼습니다: app.hsk5ji.study</b></p>
+    <p>이 주소에 적은 기록은 새 주소로 자동으로 옮겨지지 않습니다. 「전체 백업」을 받은 뒤, 새 주소의 학습지에서 「파일 불러오기」로 불러오세요.</p>
+    <div class="home-moved-tools"><a class="mini" href="note.html#backup">전체 백업</a><a class="mini home-moved-go" id="movedGo" href="https://app.hsk5ji.study/">새 주소로 가기</a></div>
+  </section>
+
   <!-- 처음 온 사람에게만 (닫으면 다시 안 보임) -->
   <section class="home-welcome" id="welcome" hidden aria-labelledby="welcomeTitle">
     <h2 id="welcomeTitle">처음 오셨나요?</h2>
@@ -100,7 +107,8 @@
   <p class="home-status" id="status"></p>
 
   <footer class="home-foot">
-    <button type="button" class="home-link" id="noticeOpen">개발자 안내</button><span>·</span>
+    <a href="https://github.com/yellowbrickssss/hsk5ji#업데이트" target="_blank" rel="noopener">업데이트 내역</a><span>·</span>
+    <a href="mailto:yaobuyao@hsk5ji.study">버그 제보</a><span>·</span>
     <a href="my-site.html">나만의 사이트 만들기</a>
     <span class="home-ver" id="ver"></span>
   </footer>
@@ -109,7 +117,6 @@
 
 <script src="config.js"></script>
 <script src="version.js"></script>
-<script src="notice.js"></script>
 <script src="stats.js"></script>
 <script src="home.js"></script>
 </body>

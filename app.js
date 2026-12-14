@@ -5397,9 +5397,6 @@ function handleAction(action, arg) {
       loadAiStatus();
       loadSetShares();
       break;
-    case 'notice': // 개발자 안내: 학습지를 떠나지 않고 이 화면 위에 띄움 (notice.js)
-      if (typeof openNotice === 'function') openNotice();
-      break;
     case 'set-close':
       $('#settingsDialog').close();
       break;
