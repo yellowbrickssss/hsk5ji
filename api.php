@@ -1027,6 +1027,33 @@ if (isset($_GET['audio'])) {
     exit;
 }
 
+// 홈 화면 쌓인 양·통계: 서버에 모인 기록의 단어(한자)·문장 수와 외움 상태 (읽기만 함)
+// 홈은 기기에 남은 사본 대신 이것을 세므로 어느 기기에서 봐도 같은 수가 나옵니다.
+if (isset($_GET['stats']) && $method === 'GET') {
+    $note = readNote($file);
+    $lesson = null;
+    if ($note !== null) {
+        $m = archiveMeta((object) ['id' => '', 'title' => '', 'date' => '', 'savedAt' => $note->savedAt, 'lesson' => $note->lesson]);
+        $lid = $note->lesson->meta->lid ?? '';
+        $lesson = ['savedAt' => $note->savedAt, 'lid' => is_string($lid) ? $lid : '', 'hz' => $m->hz, 'sents' => $m->sents];
+    }
+    $adir = $dir . '/archive';
+    $index = readJsonFile($adir . '/index.json');
+    $library = [];
+    foreach (is_array($index) ? $index : [] as $m) {
+        if (!is_object($m) || !is_string($m->id ?? null) || !preg_match('/^arc_[a-z0-9]+$/D', $m->id)) continue;
+        if (!isset($m->sents, $m->hz)) { // 아직 채우지 않은 예전 목록
+            $e = readJsonFile("$adir/{$m->id}.json");
+            if (!is_object($e)) continue;
+            $m = archiveMeta($e);
+        }
+        $library[] = ['id' => $m->id, 'savedAt' => $m->savedAt, 'kind' => $m->kind ?? '', 'lid' => $m->lid ?? '', 'hz' => $m->hz, 'sents' => $m->sents];
+    }
+    $marks = readJsonFile($dir . '/words.json');
+    echo json_encode(['lesson' => $lesson, 'library' => $library, 'marks' => is_object($marks) ? $marks : (object) []], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 if ($method === 'GET') {
     $note = readNote($file);
     if ($note === null) {

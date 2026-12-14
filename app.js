@@ -1197,6 +1197,30 @@ function saveFile() {
 /* ---------- 저장 버튼: 지금 화면을 보관함에 넣고 (비어 있어도), 서버 사이트면 자동 동기화를 기다리지 않고 바로 올림 ---------- */
 let saving = false;
 const waitIdle = async (busyNow) => { for (let i = 0; i < 150 && busyNow(); i++) await new Promise((r) => setTimeout(r, 100)); };
+const unsent = () => (dirty && canSyncLesson()) || archivePending.size > 0 || marksPending.size > 0;
+// 기다리던 동기화까지 지금 서버에 올립니다. 다 올렸으면 true.
+async function flushToServer() {
+  persist();
+  if (!web) return true;
+  clearTimeout(syncTimer);
+  clearTimeout(marksTimer);
+  try {
+    if (dirty && canSyncLesson()) { await waitIdle(() => busy); due = 0; await syncLesson(); }
+    if (archivePending.size) { await waitIdle(() => archiveBusy); await syncArchive(); await waitIdle(() => archiveBusy); }
+    if (marksPending.size) { await waitIdle(() => marksBusy); await syncMarks(); }
+  } catch (e) { /* 남은 것으로 판단 */ }
+  return !unsent();
+}
+// 홈은 서버 기록으로 세므로, 홈으로 갈 때 못 올린 변경을 먼저 올립니다.
+document.querySelector('.tb-home')?.addEventListener('click', async (e) => {
+  if (!web || SHARE || !unsent()) return;
+  e.preventDefault();
+  const a = e.currentTarget;
+  if (a.classList.contains('is-busy')) return;
+  a.classList.add('is-busy');
+  await flushToServer();
+  location.href = a.href;
+});
 async function saveNow() {
   if (SHARE || saving) return;
   saving = true;
@@ -3201,12 +3225,10 @@ async function deviceSignOut(btn) {
   const label = btn.textContent;
   btn.disabled = true;
   btn.textContent = '서버에 올리는 중…';
-  try {
-    await Promise.all([dirty && canSyncLesson() ? syncLesson() : null, archivePending.size ? syncArchive() : null, marksPending.size ? syncMarks() : null]);
-  } catch (e) { /* 아래에서 남은 것으로 판단 */ }
+  const sent = await flushToServer();
   btn.disabled = false;
   btn.textContent = label;
-  const left = (dirty && canSyncLesson()) || archivePending.size || marksPending.size || isReviewing();
+  const left = !sent || isReviewing();
   const msg = left
     ? '서버에 못 올린 내용이 있습니다. 그래도 지우고 해제할까요?'
     : '접속을 해제하고 이 기기의 기록을 지울까요? 서버 기록은 그대로입니다.';

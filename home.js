@@ -70,34 +70,74 @@
   }
 
   /* ---------- 쌓인 양: 단어 · 문장 · 학습지 ---------- */
-  let myWords = new Map(); // 내 단어: 한자 → 외움 (통계 창에도 넘김)
-  // 단어 = 학습지에 적은 단어 (같은 단어는 하나). 외움 = 그중 외움 체크된 단어. 문장 = 학습지마다 적은 문장 합계.
-  // 서버 사이트는 오래된 기록 내용을 이 기기에 두지 않으므로 서버 목록의 단어 목록(hz)·문장 수(sents)를 씁니다.
-  // 외움은 app.js처럼 한자마다 하나인 marks를 따르고, marks에 없는 단어만 학습지 안의 known 칸을 봅니다.
-  {
-    const lid = meta.lid || '';
-    const cur = data.session?.archiveId || '';
-    const others = library.filter((x) => x && !(lid && (x.lid || x.lesson?.meta?.lid) === lid) && x.id !== cur);
-    const sents = count(lesson.sentences, 'zh') + others.reduce((n, x) => n + (x.lesson ? count(x.lesson.sentences, 'zh') : Number(x.sents) || 0), 0);
-    const copies = new Map(); // 한자 → 학습지 안의 known 칸 (서버 목록의 hz만 있으면 false)
-    const addWord = (h, known) => { h = String(h ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!known); };
-    const addWords = (L) => list(L?.words).forEach((w) => addWord(w?.hanzi, w?.known));
-    addWords(lesson);
-    others.forEach((x) => (x.lesson ? addWords(x.lesson) : list(x.hz).forEach((h) => addWord(h, false))));
+  // 단어 = 학습지에 적은 단어 (같은 단어는 하나). 문장 = 학습지마다 적은 문장 합계. 학습지 = 보관함 (단어 학습지 빼고).
+  // 외움은 통계 창에서만 보여 줍니다.
+  // 서버 사이트: 서버 기록(api.php ?stats)으로만 셉니다. 기기에 남은 사본은 그 기기에서 학습지를 마지막으로 연 때에
+  //   멈춰 있어서, 사본으로 세면 기기마다 수가 달라집니다. 서버에 닿지 않으면 세지 않습니다.
+  // 서버 없이 쓰는 사이트: 이 기기 기록이 원본이므로 그것으로 셉니다.
+  const onServer = get(KEY + '.server') === '1';
+  let myWords = null; // 내 단어: 한자 → 외움 (통계 창에 넘김). 아직 못 셌으면 null
+  const hzOf = (L) => list(L?.words).map((w) => String(w?.hanzi ?? '').trim()).filter(Boolean);
+
+  // sheets: [{hz, sents}] · known(한자) → 외움
+  function tally(sheets, sheetN, known) {
+    const hz = new Set(sheets.flatMap((x) => x.hz));
+    myWords = new Map([...hz].map((h) => [h, known(h)]));
+    const parts = [['단어', hz.size], ['문장', sheets.reduce((n, x) => n + x.sents, 0)], ['학습지', sheetN]].filter(([, n]) => n > 0);
+    $('#stats').innerHTML = parts.map(([l, n]) => `${l} <b>${n.toLocaleString()}</b>`).join('<span>·</span>');
+    $('#stats').hidden = !parts.length;
+  }
+  // 서버 기록: 서버 학습지 + 보관함 목록(기록마다 hz·sents). 외움은 서버 marks만 봅니다.
+  function serverCount(srv) {
+    const sheet = (m) => ({ hz: list(m.hz), sents: Number(m.sents) || 0 });
+    const slotLid = srv.lesson?.lid || '';
+    const others = srv.library.filter((m) => !(slotLid && m.lid === slotLid)); // 같은 학습지의 보관본은 서버 학습지가 대신함
+    const marks = srv.marks && typeof srv.marks === 'object' ? srv.marks : {};
+    tally([...(srv.lesson ? [sheet(srv.lesson)] : []), ...others.map(sheet)], srv.library.filter((m) => m.kind !== 'vocab').length, (h) => marks[h]?.k === 1);
+  }
+  // 이 기기 기록 (서버 없이 쓰는 사이트): app.js처럼 한자마다 하나인 marks, marks에 없는 단어만 known 칸
+  function localCount() {
+    const lessons = [lesson, data.review?.lesson].filter((L) => L && typeof L === 'object'); // 단어 학습지·복습 중이면 원래 학습지도
+    const lids = new Set(lessons.map((L) => L.meta?.lid).filter(Boolean));
+    const openIds = [data.session?.archiveId, data.review?.session?.archiveId].filter(Boolean);
+    const others = library.filter((x) => x?.lesson && !lids.has(x.lesson.meta?.lid) && !openIds.includes(x.id)).map((x) => x.lesson);
+    const all = [...lessons, ...others];
     const marks = data.marks && typeof data.marks === 'object' ? data.marks : {};
-    myWords = new Map([...copies].map(([h, known]) => [h, marks[h] ? marks[h].k === 1 : known]));
-    const wordN = myWords.size;
-    const knownN = [...myWords.values()].filter(Boolean).length;
-    const sheets = library.filter((x) => x && x.kind !== 'vocab').length;
-    const parts = [['단어', wordN], ['외움', knownN], ['문장', sents], ['학습지', sheets]].filter(([, n]) => n > 0);
-    if (parts.length) {
-      $('#stats').innerHTML = parts.map(([l, n]) => `${l} <b>${n.toLocaleString()}</b>`).join('<span>·</span>');
-      $('#stats').hidden = false;
+    const copies = new Map();
+    all.forEach((L) => list(L.words).forEach((w) => { const h = String(w?.hanzi ?? '').trim(); if (h) copies.set(h, copies.get(h) || !!w.known); }));
+    tally(all.map((L) => ({ hz: hzOf(L), sents: count(L.sentences, 'zh') })), library.filter((x) => x && x.kind !== 'vocab').length, (h) => (marks[h] ? marks[h].k === 1 : !!copies.get(h)));
+  }
+  function serverKey() {
+    const m = document.cookie.match(new RegExp('(?:^|; )' + KEY.replace(/\W/g, '_') + '_key=([^;]*)'));
+    try { return get(KEY + '.key') || (m ? decodeURIComponent(m[1]) : ''); } catch (e) { return ''; }
+  }
+  // 실패하면 원인 문구를 돌려줍니다 (통계 창을 열 때 알림에 씀)
+  async function loadServerCount() {
+    if (!serverKey()) return '접속 답이 이 기기에 없음 (학습지를 열어 접속해 주세요)';
+    try {
+      const res = await fetch('./api.php?stats=1', { cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(serverKey()) } });
+      if (res.status === 429) return '접속 답을 여러 번 틀려 잠시 막힘 (10분 뒤 다시)';
+      if (res.status === 401 || res.status === 403) return '접속 답이 맞지 않음 (학습지를 열어 다시 접속해 주세요)';
+      if (!res.ok || res.headers.get('X-Lesson-API') !== '1') return `서버 응답 오류 (HTTP ${res.status})`;
+      const srv = await res.json();
+      if (!Array.isArray(srv.library)) return '서버 응답 형식이 맞지 않음';
+      serverCount(srv);
+      return '';
+    } catch (e) {
+      return '서버에 연결하지 못함 (인터넷 연결을 확인해 주세요)';
     }
   }
-  // 통계 창 (stats.js): 바로 가기 아이콘과 쌓인 양 줄에서 엽니다.
-  $('#statsOpen').addEventListener('click', () => openStats(myWords));
-  $('#stats').addEventListener('click', () => openStats(myWords));
+  if (onServer) loadServerCount(); else localCount();
+  // 통계 창 (stats.js): 바로 가기 아이콘과 쌓인 양 줄에서 엽니다. 서버 사이트는 열 때 다시 셉니다.
+  async function showStats() {
+    if (onServer) {
+      const fail = await loadServerCount();
+      if (fail) { alert(`통계를 불러오지 못했습니다.\n원인: ${fail}`); return; }
+    }
+    openStats(myWords);
+  }
+  $('#statsOpen').addEventListener('click', showStats);
+  $('#stats').addEventListener('click', showStats);
 
   /* ---------- 처음 온 사람 안내 ---------- */
   const welcomeKey = KEY + '.welcomed';
