@@ -316,6 +316,9 @@ function lcsMarks(a, b) {
 let state = newLesson();
 let library = [];
 let archivePending = new Map(), archiveBusy = false;
+// 보관 기록 버전 확인 (api.php ?archive의 base): 고치기 시작할 때 본 서버 버전('' = 서버에 없던 기록).
+// archivePatches: 모아 복습처럼 풀이 기록만 바꾼 기록은 그 변경(ops)만 기억해 두고, 서버 쪽이 바뀌었으면 최신본에 다시 적용
+let archiveBase = new Map(), archivePatches = new Map();
 let draftState = null;
 let draftUi = null;
 let reviewSession = null;
@@ -342,6 +345,7 @@ let baseAt = null, dirty = false, busy = false, queued = false;
 let observed = JSON.stringify(state);
 let offlineText = '오프라인 · 이 기기에만 저장됨';
 const localOnlyText = '불러온 기록 편집 중 · 이 기기에 저장됨';
+const localText = () => (isArchiveEdit() ? '보관 기록 · 보관함에 자동 저장' : localOnlyText); // 보관함에서 연 기록은 보관함으로 동기화됨
 const vocabText = '단어 학습지 · 보관함에 자동 저장';
 let syncText = offlineText;
 function setStatus(msg) {
@@ -367,7 +371,7 @@ function trackLesson() {
   }
   dirty = true;
   due = Date.now() + 3000;
-  syncText = canSyncLesson() && navigator.onLine ? `이 기기에 저장 중 · ${where()} 동기화 대기` : (session.syncable ? offlineText : localOnlyText);
+  syncText = canSyncLesson() && navigator.onLine ? `이 기기에 저장 중 · ${where()} 동기화 대기` : (session.syncable ? offlineText : localText());
   planSync();
 }
 function scheduleSave() {
@@ -414,7 +418,7 @@ function persist() {
     // 복습 중이면 복습 상태도 함께 저장해 새로고침 뒤에 그대로 이어 갑니다.
     const review = isReviewing() ? { session: reviewSession, lesson: state, draftUi } : null;
     const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}), ...(Array.isArray(x.hz) ? { hz: x.hz } : {}) }));
-    localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
+    localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], archiveBase: [...archiveBase], archivePatches: [...archivePatches], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
   } catch (e) {
     setStatus('자동 저장 실패 · 파일로 저장하십시오');
@@ -438,6 +442,8 @@ function restore() {
     library = Array.isArray(p.library) ? p.library.filter((x) => x && typeof x === 'object') : [];
     observed = JSON.stringify(state);
     archivePending = new Map(p.archivePending ?? library.map(x => [x.id, true]));
+    archiveBase = new Map((Array.isArray(p.archiveBase) ? p.archiveBase : []).filter(([id]) => archivePending.has(id)));
+    archivePatches = new Map((Array.isArray(p.archivePatches) ? p.archivePatches : []).filter(([id, ops]) => archivePending.get(id) && Array.isArray(ops)));
     baseAt = p.sync?.baseAt || null;
     dirty = p.sync ? !!p.sync.dirty : !!p.lesson;
     ui = Object.assign(ui, p.ui || {});
@@ -579,7 +585,14 @@ function marksFailed(err) {
 }
 
 /* ========================= 보관함 ========================= */
-function archiveChange(id, add) {
+// 이 기록을 고치기 전, 이 기기가 아는 서버 버전. 이미 안 올린 변경이 있으면 그때 기억한 값 (모르면 null = 확인 없이 올림)
+function baseFor(id) {
+  if (archivePending.has(id)) return archiveBase.has(id) ? archiveBase.get(id) : null;
+  return library.find((x) => x.id === id)?.savedAt || '';
+}
+function archiveChange(id, add, base = baseFor(id)) {
+  if (!archivePending.has(id) && base !== null) archiveBase.set(id, base);
+  if (!add) { archiveBase.delete(id); archivePatches.delete(id); }
   archivePending.set(id, add);
   if (web) queueMicrotask(() => syncArchive(true));
 }
@@ -610,14 +623,23 @@ function sameLessonId(lesson) {
   return library.find((x) => x.lesson && !entryLid(x) && fingerprint(x.lesson) === fp)?.id || '';
 }
 // 같은 id가 있으면 그 기록을 갱신하고, 없으면 새로 보관합니다.
-function upsertArchive(lesson, id, title) {
+// ops: 풀이 기록만 바꾼 경우 그 변경 목록 (applyOps). 다른 내용까지 고친 기록이면 ops는 버림
+function upsertArchive(lesson, id, title, ops = null) {
   const entry = archiveEntry(lesson);
   if (id) entry.id = id;
   if (title) entry.title = title;
+  // 내용·제목이 그대로면 새 버전을 만들지 않음 (같은 내용을 다시 올리면 다른 기기에는 「바뀐 기록」으로 보임)
+  const prev = library.find((x) => x.id === entry.id);
+  if (prev?.lesson && prev.title === entry.title && entryLid(prev) === entryLid(entry) && fingerprint(prev.lesson) === fingerprint(entry.lesson)) return prev;
+  const base = baseFor(entry.id);
+  const fresh = archivePending.get(entry.id) !== true;
+  if (ops && (fresh || archivePatches.has(entry.id))) archivePatches.set(entry.id, [...(fresh ? [] : archivePatches.get(entry.id)), ...ops]);
+  else archivePatches.delete(entry.id);
   library = [entry, ...library.filter((x) => x.id !== entry.id)];
-  archiveChange(entry.id, true);
+  archiveChange(entry.id, true, base);
   return entry;
 }
+const archiveDone = (id) => { archivePending.delete(id); archiveBase.delete(id); archivePatches.delete(id); };
 // 서버에서 밀려난 다른 버전을 보관함에 남겨 둡니다 (이미 같은 내용이 있으면 건너뜀).
 function backupLesson(lesson, note) {
   if (!lessonHasContent(lesson)) return false;
@@ -631,7 +653,7 @@ function backupLesson(lesson, note) {
   delete entry.lesson.meta.lid;
   if (note) entry.title += ` · ${note}`;
   library = [entry, ...library];
-  archiveChange(entry.id, true);
+  archiveChange(entry.id, true, '');
   return true;
 }
 function saveToLibrary(silent = false, force = false) {
@@ -978,7 +1000,7 @@ function synced(at) {
 }
 async function syncLesson() {
   if (!canSyncLesson()) {
-    if (!isReviewing()) setStatus(syncText = session.syncable ? offlineText : localOnlyText);
+    if (!isReviewing()) setStatus(syncText = session.syncable ? offlineText : localText());
     return;
   }
   if (busy) { queued = true; return; }
@@ -1077,9 +1099,10 @@ async function syncArchive(interactive = false) {
       return;
     }
     status('보관함 동기화 중');
-    await refreshOpenVocab(); // 올리기 전에: 열어 둔 단어 학습지가 다른 기기에서 바뀌었는지
-    await refreshOpenArchive(); // 보관함에서 연 학습지(AI 문제·프리노트 등)도 같은 방법으로
+    await refreshOpen(); // 올리기 전에: 열어 둔 단어 학습지·보관 기록이 다른 기기에서 바뀌었는지
+    let rounds = 0;
     do {
+      if (++rounds > 8) throw new Error('보관함 버전이 계속 엇갈림');
       const sent = new Map(), add = [], remove = [];
       let bytes = 0;
       // sent: id → 보낸 버전(savedAt) / 'remove' / null(보낼 내용 없음)
@@ -1088,7 +1111,7 @@ async function syncArchive(interactive = false) {
         if (entry && entry.lesson) {
           const size = new Blob([JSON.stringify(entry)]).size;
           if (bytes && bytes + size > 1024 * 1024) break;
-          add.push(entry); bytes += size;
+          add.push(archiveBase.has(id) ? { ...entry, base: archiveBase.get(id) } : entry); bytes += size;
           sent.set(id, entry.savedAt);
         } else if (!added) {
           remove.push(id);
@@ -1096,14 +1119,18 @@ async function syncArchive(interactive = false) {
         } else sent.set(id, null);
       }
       const data = await api({ add, remove }, 'archive');
-      // 보내는 사이에 다시 바뀐 기록은 대기열에 남겨 다음 차례에 다시 보냅니다.
+      const conflicts = new Set(Array.isArray(data.conflicts) ? data.conflicts : []);
+      // 보내는 사이에 다시 바뀐 기록은 대기열에 남겨 다음 차례에 다시 보냅니다 (방금 올린 버전이 그 기록의 서버 버전).
       for (const [id, v] of sent) {
+        if (conflicts.has(id)) continue;
         const cur = archivePending.get(id);
         const now = library.find((x) => x.id === id);
         const done = v === 'remove' ? cur === false : v === null ? cur === true : cur === true && now?.savedAt === v;
-        if (done) archivePending.delete(id);
+        if (done) archiveDone(id);
+        else if (v && v !== 'remove' && cur === true) archiveBase.set(id, v);
       }
       mergeLibrary(data);
+      for (const id of conflicts) resolveConflict(id, (data.entries || []).find((e) => e.id === id));
       if (isVocab()) {
         // 이 기기에서 고친 단어 학습지가 서버에 올라갔으면, 그 버전을 「마지막으로 본 버전」으로
         const m = data.library.find((x) => x.id === reviewSession.id);
@@ -1126,81 +1153,89 @@ async function syncArchive(interactive = false) {
   } finally { archiveBusy = false; }
 }
 
-// 보관함에서 연 학습지: 다른 기기가 그 기록을 고쳤으면 (예: 휴대폰에서 AI 문제 학습지에 넣기) 서버 내용으로 바꿔 끼움.
-// 이 기기에서 고친 게 아직 안 올라갔으면 「이 기기 버전」으로 따로 남김. session.loadedAt = 마지막으로 본 서버 버전
+// 열어 둔 보관 기록: 단어 학습지(reviewSession) 또는 보관함에서 연 학습지(session.source 'archive', 예: AI 문제·프리노트).
+// loadedAt = 이 화면이 마지막으로 본 서버 버전, keptFp = 그때(또는 마지막 보관 때) 내용의 지문
 const isArchiveEdit = () => !isReviewing() && session.source === 'archive' && !!session.archiveId;
-async function refreshOpenArchive() {
-  if (!isArchiveEdit()) return;
-  const id = session.archiveId;
-  const data = await api({ add: [], remove: [], get: [id] }, 'archive');
-  const meta = data.library.find((m) => m.id === id);
-  const server = (data.entries || []).find((e) => e.id === id);
-  if (!isArchiveEdit() || session.archiveId !== id) return;
-  if (!meta && session.loadedAt && !archivePending.has(id)) { goneElsewhere(); return; }
-  if (!meta || !server?.lesson) return;
-  const local = library.find((x) => x.id === id);
-  if (meta.savedAt === session.loadedAt || (archivePending.get(id) && (local?.savedAt === meta.savedAt || !session.loadedAt))) {
-    session.loadedAt = meta.savedAt;
-    return;
-  }
-  const incoming = normalize(server.lesson);
+const openId = () => (isVocab() ? reviewSession.id : isArchiveEdit() ? session.archiveId : '');
+const openRef = () => (isVocab() ? reviewSession : session);
+const openKeptFp = () => (isVocab() ? reviewSession.savedFp : session.archivedFp);
+function openSeen(at) {
+  const r = openRef();
+  r.loadedAt = at;
+  if (isVocab()) r.savedFp = fingerprint(state); else r.archivedFp = fingerprint(state);
+}
+// 열어 둔 기록을 서버 사본으로 바꿔 끼움. edited면 이 기기에서 고친 것을 보관함에 「이 기기 버전」으로 남김
+function openIncoming(server) {
+  if (!isVocab()) return normalize(server.lesson);
+  const L = padVocab(normalize(server.lesson));
+  L.meta.kind = 'vocab';
+  return L;
+}
+function swapOpen(server, edited) {
+  const vocab = isVocab();
+  const incoming = openIncoming(server);
   if (fingerprint(incoming) !== fingerprint(state)) {
-    const edited = archivePending.has(id) || fingerprint(state) !== session.archivedFp;
     clearTimeout(archiveTimer);
-    library = library.filter((x) => x.id !== id);
+    library = library.filter((x) => x.id !== server.id); // 안 올린 이 기기 사본은 아래 백업이 대신합니다
     if (edited) backupLesson(state, '이 기기 버전');
     state = incoming;
+    if (vocab) { applyMarks(state); ui.card = null; reviewSession.title = server.title || reviewSession.title; }
     observed = JSON.stringify(state);
     ui.wordOrder = null;
     setStatus(edited ? '다른 기기에서 고친 내용으로 바꿨습니다 · 이 기기에서 고친 것은 보관함에 「이 기기 버전」으로 남김' : '다른 기기에서 고친 내용을 받아 왔습니다');
     render();
   }
-  archivePending.delete(id);
-  library = [server, ...library.filter((x) => x.id !== id)].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-  session.loadedAt = meta.savedAt;
-  session.archivedFp = fingerprint(state);
+  archiveDone(server.id);
+  library = [server, ...library.filter((x) => x.id !== server.id)].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
+  openSeen(server.savedAt);
   persist();
   renderShelf();
 }
-// 단어 학습지를 열어 둔 채 다른 기기에서 고치면 이 기기 화면은 예전 내용 그대로 남고, 그대로 올리면 서버의 새 내용을 덮어씁니다.
-// 그래서 보관함에 올리기 전에 먼저 서버 쪽을 봅니다. 이 기기가 마지막으로 본 버전(reviewSession.loadedAt) 뒤에
-// 다른 기기가 고쳤으면 서버 내용으로 바꿔 끼우고, 이 기기에서 고친 것이 있으면 「이 기기 버전」으로 보관함에 따로 남깁니다.
-async function refreshOpenVocab() {
-  if (!isVocab()) return;
-  const id = reviewSession.id;
+// 열어 둔 기록이 다른 기기에서 바뀌었으면 (예: 휴대폰에서 AI 문제 학습지에 넣기) 올리기 전에 서버 내용으로 바꿔 끼움
+async function refreshOpen() {
+  const id = openId();
+  if (!id) return;
   const data = await api({ add: [], remove: [], get: [id] }, 'archive');
+  if (openId() !== id) return;
   const meta = data.library.find((m) => m.id === id);
   const server = (data.entries || []).find((e) => e.id === id);
-  if (!isVocab() || reviewSession.id !== id) return;
-  if (!meta && reviewSession.loadedAt && !archivePending.has(id)) { goneElsewhere(); return; }
+  const seen = openRef().loadedAt;
+  if (!meta && seen && !archivePending.has(id)) { goneElsewhere(); return; }
   if (!meta || !server?.lesson) return;
   const local = library.find((x) => x.id === id);
-  if (meta.savedAt === reviewSession.loadedAt || (archivePending.get(id) && local?.savedAt === meta.savedAt)) {
-    reviewSession.loadedAt = meta.savedAt;
+  if (meta.savedAt === seen || (archivePending.get(id) && (local?.savedAt === meta.savedAt || !seen))) {
+    openRef().loadedAt = meta.savedAt; // 이 기기 변경이 서버와 엇갈렸으면 올릴 때 버전 확인(resolveConflict)이 잡음
     return;
   }
-  const incoming = padVocab(normalize(server.lesson));
-  incoming.meta.kind = 'vocab';
-  if (fingerprint(incoming) !== fingerprint(state)) {
-    const edited = archivePending.has(id) || fingerprint(state) !== reviewSession.savedFp;
-    clearTimeout(archiveTimer);
-    library = library.filter((x) => x.id !== id); // 안 올린 이 기기 사본은 아래 백업이 대신합니다
-    if (edited) backupLesson(state, '이 기기 버전');
-    state = incoming;
-    applyMarks(state);
-    observed = JSON.stringify(state);
-    ui.wordOrder = null;
-    ui.card = null;
-    reviewSession.title = server.title || reviewSession.title;
-    setStatus(edited ? '다른 기기에서 고친 내용으로 바꿨습니다 · 이 기기에서 고친 것은 보관함에 「이 기기 버전」으로 남김' : '다른 기기에서 고친 내용을 받아 왔습니다');
-    render();
+  // 서버 버전은 바뀌었지만 내용은 이 화면이 마지막으로 본 것과 같음: 이 기기에서 고친 것을 그대로 두고 그 버전 위에 올림
+  if (fingerprint(openIncoming(server)) === openKeptFp()) {
+    openRef().loadedAt = meta.savedAt;
+    if (archivePending.get(id) === true) archiveBase.set(id, meta.savedAt);
+    return;
   }
-  archivePending.delete(id);
-  library = [server, ...library.filter((x) => x.id !== id)].sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-  reviewSession.loadedAt = meta.savedAt;
-  reviewSession.savedFp = fingerprint(state);
-  persist();
-  renderShelf();
+  swapOpen(server, archivePending.has(id) || fingerprint(state) !== openKeptFp());
+}
+// 올린 기록이 그사이 다른 기기에서 바뀌었음 (서버가 덮어쓰지 않고 돌려보냄): 서버 최신본에 맞춥니다.
+// 풀이 기록만 바꾼 기록(ops)은 최신본에 그 변경만 다시 적용해 올리고, 그 밖에는 서버 쪽을 따르고 이 기기 것은 「이 기기 버전」으로 남김
+function resolveConflict(id, server) {
+  const local = library.find((x) => x.id === id);
+  const ops = archivePatches.get(id);
+  if (archivePending.get(id) !== true || !local?.lesson) { archiveDone(id); return; }
+  if (!server?.lesson) { // 그사이 다른 기기에서 지움
+    if (ops) { archiveDone(id); library = library.filter((x) => x.id !== id); } // 풀이 기록만 바뀐 기록은 지운 쪽을 따름
+    else archiveBase.set(id, ''); // 내용을 고친 기록은 다시 만듦
+    return;
+  }
+  if (id === openId()) { swapOpen(server, true); return; }
+  if (ops) {
+    const entry = { ...archiveEntry(applyOps(cloneLesson(server.lesson), ops)), id, title: server.title };
+    library = [entry, ...library.filter((x) => x.id !== id)];
+    archiveBase.set(id, server.savedAt);
+    return;
+  }
+  archiveDone(id);
+  library = [server, ...library.filter((x) => x.id !== id)];
+  backupLesson(local.lesson, '이 기기 버전');
 }
 
 /* ========================= 파일 백업 ========================= */
@@ -1301,8 +1336,16 @@ function backupInfo() {
 function setBackupInfo(patch) {
   try { localStorage.setItem(backupKey, JSON.stringify({ ...backupInfo(), ...patch })); } catch (e) { /* 저장소 사용 불가 */ }
 }
+// 서버 사이트: 못 올린 변경을 먼저 올리고 서버가 만든 백업을 받음 (서버 기록이 원본, 기록을 하나씩 받지 않아도 됨)
+// 서버 없이 쓰거나 오프라인이면 이 기기 기록으로 만듦
 async function saveFullBackup() {
   if (isVocab()) saveReviewResult(true);
+  if (web && navigator.onLine) {
+    if (!(await flushToServer())) { alert('서버에 아직 못 올린 변경이 있어 전체 백업을 받지 못했습니다.\n인터넷 연결을 확인하고 다시 눌러 주십시오.'); return; }
+    await downloadServerBackup('', '전체백업');
+    render();
+    return;
+  }
   if (!(await loadEverything())) return;
   const lesson = isReviewing() && draftState ? draftState : state;
   download(`중국어노트_전체백업_${today()}.json`, {
@@ -1323,8 +1366,10 @@ function restoreFullBackup(p) {
   for (const e of list) {
     const cur = library.find((x) => x.id === e.id);
     if (cur && cur.savedAt >= e.savedAt && cur.lesson) continue;
+    const base = baseFor(e.id);
+    archivePatches.delete(e.id);
     library = [e, ...library.filter((x) => x.id !== e.id)];
-    archiveChange(e.id, true);
+    archiveChange(e.id, true, base);
     added++;
   }
   library.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
@@ -1367,14 +1412,14 @@ async function serverGet(query, quiet = false) {
     return null;
   }
 }
-async function downloadServerBackup(date) {
+async function downloadServerBackup(date, name = '서버백업') {
   setStatus('서버 백업 받는 중…');
   const p = await serverGet(`backup=${date || 'now'}`);
   setStatus(syncText);
   if (!p || p.kind !== 'full') return;
-  download(`중국어노트_서버백업_${date || today()}.json`, p);
+  download(`중국어노트_${name}_${date || today()}.json`, p);
   setBackupInfo({ at: Date.now(), snooze: 0 });
-  setStatus(`서버 백업 · 보관 기록 ${(p.library || []).length}개`);
+  setStatus(`${date ? '서버 백업' : '전체 백업'} · 보관 기록 ${(p.library || []).length}개`);
 }
 async function restoreServerBackup(date) {
   const p = await serverGet(`backup=${date}`);
@@ -1664,8 +1709,7 @@ async function createShare() {
   if (r && r.code) openShares(r.code);
 }
 // 방금 만든 링크만 창으로 보여 줌. 공유한 링크 목록은 설정 → 공유 링크에서 하나씩 관리
-async function openShares(fresh = '') {
-  if (!fresh) { handleAction('settings'); return; }
+async function openShares(fresh) {
   $('#sharesBody').innerHTML = `<div class="share-new"><input class="f" id="shareLink" readonly value="${esc(await shareUrl(fresh))}"><button class="mini key-submit" data-action="share-copy">복사</button></div>
     <p class="bk-note">학습지를 고치면 이 링크에도 바로 반영돼요. 링크 지우기는 설정에서.</p>`;
   const dlg = $('#sharesDialog');
@@ -2285,25 +2329,8 @@ function shuffled(list) {
   for (let k = o.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [o[k], o[j]] = [o[j], o[k]]; }
   return o;
 }
-function dictGather() {
-  const all = exGather().map((x) => ({ zh: zhOnly(exSplit(x.w.example)[0]), from: `${x.from} · ${x.w.hanzi}`, here: x.from === '지금 학습지' }))
-    .filter((x) => (x.zh.match(/\p{Script=Han}/gu) || []).length >= 2);
-  return { here: shuffled(all.filter((x) => x.here)), all: shuffled(all) };
-}
-// 비교는 한자·숫자·영문만 (문장부호와 띄어쓰기는 들리지 않으므로 뺌)
+// 받아쓰기 비교는 한자·숫자·영문만 (문장부호와 띄어쓰기는 들리지 않으므로 뺌)
 const dictKey = (s) => [...String(s ?? '')].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
-let dict = null; // { here, all, scope, pos, typed: Map, checked: Set }
-async function openDictation() {
-  if (!(await loadEverything())) return;
-  setStatus(syncText);
-  const { here, all } = dictGather();
-  dict = { here, all, scope: here.length ? 'here' : 'all', pos: 0, typed: new Map(), checked: new Set() };
-  showDictation();
-  const d = $('#dictDialog');
-  if (!d.open) d.showModal();
-  if (dict.all.length) $('#dictMine')?.focus();
-}
-const dictList = () => (dict.scope === 'here' ? dict.here : dict.all);
 function dictMarked(raw, ok, cls) { // ok: 비교 글자마다 맞음 여부 · 틀린 글자에 cls
   let k = 0, out = '';
   for (const c of raw) {
@@ -2312,57 +2339,10 @@ function dictMarked(raw, ok, cls) { // ok: 비교 글자마다 맞음 여부 · 
   }
   return out;
 }
-function showDictation() {
-  const list = dictList();
-  if (dict.pos >= list.length) dict.pos = Math.max(0, list.length - 1);
-  const tab = (v, label, n) => `<button type="button" class="mini${dict.scope === v ? ' on' : ''}" data-action="dict-scope" data-arg="${v}"${n ? '' : ' disabled'}>${label} <small>${n}</small></button>`;
-  const seg = `<div class="dict-top"><span class="seg">${tab('here', '지금 학습지', dict.here.length)}${tab('all', '전체 기록', dict.all.length)}</span>${list.length ? `<span class="dict-pos">${dict.pos + 1} / ${list.length}</span>` : ''}</div>`;
-  if (!list.length) {
-    $('#dictBody').innerHTML = seg + empty('모을 예문이 없습니다 · 단어의 「예문」 칸에 적은 문장이 여기에 나옵니다');
-    $('#dictFoot').hidden = true;
-    return;
-  }
-  $('#dictFoot').hidden = false;
-  const x = list[dict.pos];
-  const mine = dict.typed.get(x) || '';
-  const done = dict.checked.has(x);
-  let result = '';
-  if (done) {
-    const a = [...dictKey(x.zh)], b = [...dictKey(mine)];
-    const [ka, kb] = lcsMarks(a, b);
-    const all = ka.every(Boolean) && kb.every(Boolean);
-    result = `<div class="dict-res">
-      <p class="dict-lbl">원문${all ? ' <span class="ok">✓ 모두 맞음</span>' : ''}</p>
-      <p class="dict-zh zh" lang="zh-CN">${dictMarked(x.zh, ka, 'd-miss')}</p>
-      ${has(mine) && !all ? `<p class="dict-lbl">내가 적은 것</p><p class="dict-zh zh" lang="zh-CN">${dictMarked(mine, kb, 'd-wrong')}</p>` : ''}
-      <p class="dict-from">${esc(x.from)}</p>
-    </div>`;
-  }
-  $('#dictBody').innerHTML = `${seg}
-    <div class="dict-play"><button type="button" class="mini dict-say" data-action="dict-say">▶ 듣기</button><button type="button" class="mini ghost" data-action="dict-say" data-arg="slow">천천히</button></div>
-    <textarea class="f lined zh" id="dictMine" lang="zh-CN" rows="2" placeholder="들린 대로 적기" autocomplete="off" spellcheck="false">${esc(mine)}</textarea>
-    <div class="dict-tools"><button type="button" class="mini" data-action="dict-check">${done ? '다시 적기' : '맞춰 보기'}</button></div>
-    ${result}`;
-  $('#dictPrev').disabled = dict.pos === 0;
-  $('#dictNext').disabled = dict.pos >= list.length - 1;
-}
-function dictAct(kind, arg) {
-  if (!dict) return;
-  const list = dictList(), x = list[dict.pos];
-  const box = $('#dictMine');
-  if (x && box) dict.typed.set(x, box.value);
-  if (kind === 'say') { if (x) speak(x.zh, false, arg === 'slow' ? 0.6 : 0.9); return; }
-  if (kind === 'scope') { dict.scope = arg; dict.pos = 0; }
-  if (kind === 'check' && x) {
-    if (dict.checked.has(x)) { dict.checked.delete(x); dict.typed.set(x, ''); } else dict.checked.add(x);
-  }
-  if (kind === 'move') dict.pos = Math.min(Math.max(0, dict.pos + arg), list.length - 1);
-  showDictation();
-  if (kind !== 'check' || !dict.checked.has(dictList()[dict.pos])) $('#dictMine')?.focus();
-}
-/* ========================= 예문 모아보기 =========================
-   지금 학습지와 보관함 기록(단어 학습지 포함)의 단어 예문을 한 장씩 넘겨 봅니다. 뜻·병음은 눌러야 보입니다.
-   ▶는 단어 ▶와 같은 소리(받아 둔 Gemini 음성, 없으면 기기 음성)를 씁니다. 외움 체크만 저장됩니다. */
+/* ========================= 예문 (보기 · 받아쓰기) =========================
+   지금 학습지와 보관함 기록(단어 학습지 포함)의 단어 예문을 한 장씩 넘깁니다.
+   보기: 문장을 보고 뜻·병음은 눌러야 보임 · 받아쓰기: 문장을 가리고 듣고 적은 뒤 맞춰 보기 (적은 것은 저장하지 않음).
+   ▶는 단어 ▶와 같은 소리(받아 둔 Gemini 음성, 없으면 기기 음성), 「천천히」는 기기 음성. 외움 체크만 저장됩니다. */
 function exSplit(ex) { // 예문 뒤에 적은 한글 뜻은 따로 (뜻 보기에서)
   const s = String(ex ?? ''), i = s.search(new RegExp(`[${HANGUL}]`));
   return i > 0 && /\p{Script=Han}/u.test(s.slice(0, i)) ? [s.slice(0, i).trim(), s.slice(i).trim()] : [s.trim(), ''];
@@ -2385,12 +2365,14 @@ function exGather() {
   for (const e of recs) add(normalize(e.lesson), `${String(e.date || '').replace(/-/g, '.')} ${e.title || '제목 없음'}`.trim());
   return out;
 }
-let exr = null; // { all, scope: 'all'|'todo', order: [all의 번호] | null, pos, open }
-async function openExamples() {
+// { all, mode: 'see'|'dict', scope: 'all'|'todo', order: [all의 번호] | null, pos, open, typed: Map, checked: Set }
+let exr = null;
+async function openExamples(mode = 'see') {
   if (!(await loadEverything())) return;
   setStatus(syncText);
-  exr = { all: exGather(), scope: 'todo', order: null, pos: 0, open: false };
+  exr = { all: exGather(), mode: 'see', scope: 'todo', order: null, pos: 0, open: false, typed: new Map(), checked: new Set() };
   if (!exList().length) exr.scope = 'all';
+  if (mode === 'dict') exMode('dict');
   showExamples();
   const d = $('#exDialog');
   if (!d.open) d.showModal();
@@ -2400,41 +2382,79 @@ function exList() {
   // 못 외운 것: 연 순간의 상태로 거름 (이 창에서 외움을 체크해도 바로 사라지지 않게)
   return idx.map((i) => exr.all[i]).filter((x) => exr.scope === 'all' || !x._known0);
 }
+// 받아쓰기로 바꾸면 순서를 섞음 (보던 순서 그대로면 다음 문장이 짐작되므로)
+function exMode(mode) {
+  exr.mode = mode;
+  exr.pos = 0;
+  exr.open = false;
+  if (mode === 'dict' && !exr.order) exr.order = shuffled(exr.all.map((_, i) => i));
+}
+const exZh = (x) => zhOnly(exSplit(x.w.example)[0]);
+function exBack(x, ko) {
+  const { w, from } = x;
+  return `<div class="ex-back">
+      <p class="ex-word"><span class="zh" lang="zh-CN">${esc(w.hanzi)}</span>${has(w.pinyin) ? ` <span class="ex-py">${esc(w.pinyin)}</span>` : ''}${has(w.pos) ? ` <span class="ex-pos">${esc(w.pos)}</span>` : ''}</p>
+      ${has(w.meaning) ? `<p class="ex-ko">${esc(w.meaning)}</p>` : ''}
+      ${ko ? `<p class="ex-tr">${esc(ko)}</p>` : ''}
+      <div class="ex-meta"><span class="dict-from">${esc(from)}</span><label class="tb-check dark"><input type="checkbox" data-action="ex-known"${isKnown(w) ? ' checked' : ''}> 외움</label></div>
+    </div>`;
+}
+function exDictCard(x) {
+  const mine = exr.typed.get(x) || '';
+  const done = exr.checked.has(x);
+  let result = '';
+  if (done) {
+    const zh = exZh(x);
+    const [ka, kb] = lcsMarks([...dictKey(zh)], [...dictKey(mine)]);
+    const all = ka.every(Boolean) && kb.every(Boolean);
+    result = `<div class="dict-res">
+      <p class="dict-lbl">원문${all ? ' <span class="ok">✓ 모두 맞음</span>' : ''}</p>
+      <p class="dict-zh zh" lang="zh-CN">${dictMarked(zh, ka, 'd-miss')}</p>
+      ${has(mine) && !all ? `<p class="dict-lbl">내가 적은 것</p><p class="dict-zh zh" lang="zh-CN">${dictMarked(mine, kb, 'd-wrong')}</p>` : ''}
+      ${exBack(x, exSplit(x.w.example)[1])}
+    </div>`;
+  }
+  return `<div class="dict-play"><button class="say ex-say" data-action="say" data-arg="exr.${exr.pos}.example" title="발음 듣기 (꾹: 다시 받기)">▶ 듣기</button><button type="button" class="mini ghost" data-action="ex-slow">천천히</button></div>
+    <textarea class="f lined zh" id="dictMine" lang="zh-CN" rows="2" placeholder="들린 대로 적기" autocomplete="off" spellcheck="false">${esc(mine)}</textarea>
+    <div class="dict-tools"><button type="button" class="mini" data-action="ex-check">${done ? '다시 적기' : '맞춰 보기'}</button></div>
+    ${result}`;
+}
 function showExamples() {
   for (const x of exr.all) if (x._known0 === undefined) x._known0 = isKnown(x.w);
   const list = exList();
   if (exr.pos >= list.length) exr.pos = Math.max(0, list.length - 1);
   const nTodo = exr.all.filter((x) => !x._known0).length;
-  const tab = (v, label, n) => `<button type="button" class="mini${exr.scope === v ? ' on' : ''}" data-action="ex-scope" data-arg="${v}"${n ? '' : ' disabled'}>${label} <small>${n}</small></button>`;
-  const top = `<div class="dict-top"><span class="seg">${tab('todo', '못 외운 단어', nTodo)}${tab('all', '전체', exr.all.length)}</span>${list.length ? `<span class="dict-pos">${exr.pos + 1} / ${list.length}</span>` : ''}</div>`;
+  const tab = (act, v, on, label, n) => `<button type="button" class="mini${on === v ? ' on' : ''}" data-action="${act}" data-arg="${v}"${n === 0 ? ' disabled' : ''}>${label}${n != null ? ` <small>${n}</small>` : ''}</button>`;
+  const top = `<div class="dict-top"><span class="seg">${tab('ex-mode', 'see', exr.mode, '보기')}${tab('ex-mode', 'dict', exr.mode, '받아쓰기')}</span>
+    <span class="seg">${tab('ex-scope', 'todo', exr.scope, '못 외운 단어', nTodo)}${tab('ex-scope', 'all', exr.scope, '전체', exr.all.length)}</span>${list.length ? `<span class="dict-pos">${exr.pos + 1} / ${list.length}</span>` : ''}</div>`;
   $('#exFoot').hidden = !list.length;
   if (!list.length) {
     $('#exBody').innerHTML = top + empty('모을 예문이 없습니다 · 단어의 「예문」 칸에 적은 문장이 여기에 모입니다');
     return;
   }
-  const { w, from } = list[exr.pos];
-  const [zh, ko] = exSplit(w.example);
-  const known = isKnown(w);
-  const back = exr.open ? `<div class="ex-back">
-      <p class="ex-word"><span class="zh" lang="zh-CN">${esc(w.hanzi)}</span>${has(w.pinyin) ? ` <span class="ex-py">${esc(w.pinyin)}</span>` : ''}${has(w.pos) ? ` <span class="ex-pos">${esc(w.pos)}</span>` : ''}</p>
-      ${has(w.meaning) ? `<p class="ex-ko">${esc(w.meaning)}</p>` : ''}
-      ${ko ? `<p class="ex-tr">${esc(ko)}</p>` : ''}
-      <div class="ex-meta"><span class="dict-from">${esc(from)}</span><label class="tb-check dark"><input type="checkbox" data-action="ex-known"${known ? ' checked' : ''}> 외움</label></div>
-    </div>` : `<button type="button" class="mini ghost ex-peek" data-action="ex-open">뜻 보기</button>`;
-  $('#exBody').innerHTML = `${top}
+  const x = list[exr.pos];
+  if (exr.mode === 'dict') $('#exBody').innerHTML = top + exDictCard(x);
+  else {
+    const [zh, ko] = exSplit(x.w.example);
+    $('#exBody').innerHTML = `${top}
     <div class="ex-card" data-action="ex-open">
-      <p class="ex-zh zh" lang="zh-CN">${exHtml({ hanzi: w.hanzi, example: zh })}</p>
+      <p class="ex-zh zh" lang="zh-CN">${exHtml({ hanzi: x.w.hanzi, example: zh })}</p>
       <div class="ex-play"><button class="say ex-say" data-action="say" data-arg="exr.${exr.pos}.example" title="발음 듣기 (꾹: 다시 받기)">▶ 듣기</button></div>
     </div>
-    ${back}`;
+    ${exr.open ? exBack(x, ko) : '<button type="button" class="mini ghost ex-peek" data-action="ex-open">뜻 보기</button>'}`;
+  }
   $('#exPrev').disabled = exr.pos === 0;
   $('#exNext').disabled = exr.pos >= list.length - 1;
   $('#exShuffle').textContent = exr.order ? '원래 순서' : '섞기';
 }
 function exAct(kind, arg) {
   if (!exr) return;
-  const list = exList();
+  const list = exList(), x = list[exr.pos];
+  const box = $('#dictMine');
+  if (x && box) exr.typed.set(x, box.value); // 다시 그리기 전에 적던 것을 기억
+  if (kind === 'slow') { if (x) speak(exZh(x), false, 0.6, true); return; }
   if (kind === 'open') exr.open = true;
+  if (kind === 'mode') exMode(arg);
   if (kind === 'scope') { exr.scope = arg; exr.pos = 0; exr.open = false; }
   if (kind === 'move') {
     const p = Math.min(Math.max(0, exr.pos + arg), list.length - 1);
@@ -2442,14 +2462,15 @@ function exAct(kind, arg) {
     exr.pos = p; exr.open = false;
   }
   if (kind === 'shuffle') {
-    if (exr.order) exr.order = null;
-    else {
-      exr.order = shuffled(exr.all.map((_, i) => i));
-    }
+    exr.order = exr.order ? null : shuffled(exr.all.map((_, i) => i));
     exr.pos = 0; exr.open = false;
   }
-  if (kind === 'known') { const x = list[exr.pos]; if (x) { setKnown(x.w.hanzi, arg); exr.dirty = true; } }
+  if (kind === 'check' && x) {
+    if (exr.checked.has(x)) { exr.checked.delete(x); exr.typed.set(x, ''); } else exr.checked.add(x);
+  }
+  if (kind === 'known') { if (x) { setKnown(x.w.hanzi, arg); exr.dirty = true; } }
   showExamples();
+  if (exr.mode === 'dict' && kind !== 'known' && !exr.checked.has(exList()[exr.pos])) $('#dictMine')?.focus();
 }
 // 외움을 바꿨으면 닫을 때 학습지에도 반영
 function examplesClosed() {
@@ -2765,64 +2786,56 @@ async function startCollect(view = 'all') {
   setStatus(`${view === 'wrong' ? '오답만' : '모아 복습'} · 못 외운 단어 ${nWords}개 · 오답 ${nWrong}문항`);
 }
 // 모아 복습 결과를 원래 기록에 반영: 외운 단어는 known, 새로 푼 기록은 회독 기록에 추가
-function writeBackCollected() {
-  const touched = new Map();
-  const target = (s) => {
-    if (s.id === DRAFT_SRC) return null; // 지금 학습지는 아래 inDraft에서 직접 반영
-    if (!touched.has(s.id)) {
-      const e = library.find((x) => x.id === s.id);
-      if (!e || !e.lesson) return null;
-      touched.set(s.id, cloneLesson(e.lesson));
+// 모아 복습 결과(풀이 기록·자가평가)를 원래 기록에 옮기는 변경 목록. path로 찾되, 그사이 문항 순서가 바뀌었으면 같은 문제·제시어로 찾음
+function applyOps(L, ops) {
+  for (const op of ops) {
+    const writing = op.prompt != null;
+    const same = (t) => !!t && (writing ? t.prompt === op.prompt : (t.question ?? t.q) === op.q);
+    let t = getPath(L, op.path);
+    if (!same(t)) t = (writing ? L.writing : [...L.listening, ...allReadingQs(L)]).find(same);
+    if (!t) continue;
+    if (writing) { t.grade = op.grade; continue; }
+    if (op.added.length) {
+      t.attempts = [...(t.attempts || []), ...op.added];
+      t.lastResult = op.lastResult;
     }
-    return getPath(touched.get(s.id), s.path);
-  };
+    t.wrong = op.wrong;
+  }
+  return L;
+}
+function writeBackCollected() {
+  const ops = new Map(); // 보관 기록 id → 변경 목록
+  const addOp = (s, op) => { if (s.id !== DRAFT_SRC) ops.set(s.id, [...(ops.get(s.id) || []), { ...op, path: s.path }]); };
   // 복습 전에 작업하던 학습지가 그 보관 기록이면 같은 변경을 학습지에도 적용 (나중에 덮어쓰지 않게)
   const draftId = draftUi?.session?.archiveId;
   const draftInSync = !!draftId && !!draftState && fingerprint(draftState) === draftUi.session.archivedFp;
-  const inDraft = (s, same) => {
-    if (!draftState) return null;
-    if (s.id === DRAFT_SRC) return getPath(draftState, s.path) || null;
-    if (s.id !== draftId) return null;
-    const t = getPath(draftState, s.path);
-    return t && same(t) ? t : null;
-  };
-  const sameQ = (q) => (t) => (t.question ?? t.q) === (q.question ?? q.q);
-  const changed = new Set();
+  const toDraft = (s, op) => { if (draftState && (s.id === DRAFT_SRC || s.id === draftId)) applyOps(draftState, [{ ...op, path: s.path }]); };
   // 외움 체크는 누를 때 단어 외움 상태(marks)에 바로 반영되므로 여기서는 풀이 기록만 옮깁니다.
   state.words.forEach((w) => { w._known0 = isKnown(w); });
   [...state.listening, ...state.reading.questions].forEach((q) => {
     const added = q.attempts.slice(q._base || 0);
-    const flagChanged = q.wrong !== q._wrong0;
-    if (!added.length && !flagChanged) return;
-    for (const s of q._src || []) {
-      for (const t of [target(s), inDraft(s, sameQ(q))]) {
-        if (!t) continue;
-        if (added.length) {
-          t.attempts = [...(t.attempts || []), ...added];
-          t.lastResult = q.lastResult;
-        }
-        t.wrong = q.wrong;
-      }
-      if (s.id !== DRAFT_SRC) changed.add(s.id);
-    }
+    if (!added.length && q.wrong === q._wrong0) return;
+    const op = { q: q.question ?? q.q, added, lastResult: q.lastResult, wrong: q.wrong };
+    for (const s of q._src || []) { addOp(s, op); toDraft(s, op); }
     q._base = q.attempts.length;
     q._wrong0 = q.wrong;
   });
   // 쓰기: 다시 매긴 자가평가만 원래 기록에 반영 (○면 다음 모아 복습에서 빠짐)
   state.writing.forEach((w) => {
     if (!w._grade0 || w.grade === w._grade0 || !w.grade) return;
-    for (const s of w._src || []) {
-      for (const t of [target(s), inDraft(s, (t) => t.prompt === w.prompt)]) if (t) t.grade = w.grade;
-      if (s.id !== DRAFT_SRC) changed.add(s.id);
-    }
+    const op = { prompt: w.prompt, grade: w.grade };
+    for (const s of w._src || []) { addOp(s, op); toDraft(s, op); }
     w._grade0 = w.grade;
   });
-  for (const id of changed) {
+  let n = 0;
+  for (const [id, list] of ops) {
     const e = library.find((x) => x.id === id);
-    upsertArchive(touched.get(id), id, e.title);
+    if (!e?.lesson) continue;
+    upsertArchive(applyOps(cloneLesson(e.lesson), list), id, e.title, list);
+    n++;
   }
   if (draftInSync) draftUi.session.archivedFp = fingerprint(draftState);
-  return changed.size;
+  return n;
 }
 // 모아 복습에 보일 문제: 열 때 오답이던 것 (이번에 맞혀도 끝날 때까지는 흐리게 남음). 「복습한 오답도 보기」면 전부.
 const collectShown = (q) => !!ui.collectDone || q._wrong0 !== false;
@@ -2883,7 +2896,7 @@ function enterVocab(lesson, id, savedAt = '') {
   const fresh = !id;
   reviewSession = { id: id || newArchiveId(), vocab: true, title: state.meta.title || '단어 학습지', date: state.meta.date || today() };
   reviewSession.savedFp = fresh ? '' : fingerprint(state); // 파일에서 불러온 새 학습지는 바로 보관
-  reviewSession.loadedAt = savedAt; // 이 화면이 보관함의 어느 버전(savedAt)에서 왔는지 → refreshOpenVocab
+  reviewSession.loadedAt = savedAt; // 이 화면이 보관함의 어느 버전(savedAt)에서 왔는지 → refreshOpen
   observed = JSON.stringify(state);
   session = { source: 'review', label: '단어 학습지', syncable: false };
   ui.mode = 'study';
@@ -3052,7 +3065,7 @@ async function openArchive(id, mode = 'edit') {
   ui.wordOrder = null;
   baseAt = null;
   dirty = false;
-  syncText = localOnlyText;
+  syncText = localText();
   persist();
   render();
   window.scrollTo({ top: 0 });
@@ -3076,7 +3089,7 @@ function closeReviewSession() {
   observed = JSON.stringify(state);
   // 복습 결과(외운 단어 등)가 학습지에도 반영됐으면 바뀐 것으로 처리해 서버·보관함에 올림
   if (draftFp && fingerprint(state) !== draftFp) { observed = ''; trackLesson(); }
-  if (!dirty) syncText = session.syncable ? `이 기기에 저장됨 · ${where()} 확인 중` : localOnlyText;
+  if (!dirty) syncText = session.syncable ? `이 기기에 저장됨 · ${where()} 확인 중` : localText();
   persist();
   render();
   planSync(0);
@@ -4339,7 +4352,7 @@ function genInsert(L, it) {
 async function intoAiLesson(fn) {
   const day = today();
   if (web && isArchiveEdit() && state.meta.ai) { // 열어 둔 AI 학습지가 다른 기기에서 바뀌었을 수 있음: 먼저 최신으로
-    if (archivePending.size) await syncArchive(); else await refreshOpenArchive().catch(() => {});
+    if (archivePending.size) await syncArchive(); else await refreshOpen().catch(() => {});
   }
   if (!isReviewing() && state.meta.ai && state.meta.date === day) {
     fn(state);
@@ -4753,6 +4766,7 @@ function render() {
   const fab = $('#aiFab');
   if (fab) fab.hidden = !aiOn();
   document.querySelectorAll('.ai-only').forEach((el) => { el.hidden = !aiOn(); });
+  const pa = $('.paper-actions'); if (pa) pa.hidden = isCollecting(); // 모아 복습은 원래 기록에 반영만 하는 화면 (마칠 때 자동 반영, 공유할 학습지 아님)
   const del = $('#delOpen');
   if (del) del.hidden = isCollecting();
   if (undoRef !== state) checkpoint(); // 다른 학습지를 열면 되돌리기 기억을 비움
@@ -5062,14 +5076,20 @@ function handleAction(action, arg) {
     case 'pic-close':
       $('#picDialog').close();
       break;
-    case 'dictation':
-      openDictation();
-      break;
     case 'examples':
       openExamples();
       break;
     case 'ex-open':
       exAct('open');
+      break;
+    case 'ex-mode':
+      exAct('mode', arg);
+      break;
+    case 'ex-check':
+      exAct('check');
+      break;
+    case 'ex-slow':
+      exAct('slow');
       break;
     case 'ex-scope':
       exAct('scope', arg);
@@ -5088,24 +5108,6 @@ function handleAction(action, arg) {
       break;
     case 'ex-close':
       $('#exDialog').close();
-      break;
-    case 'dict-say':
-      dictAct('say', arg);
-      break;
-    case 'dict-scope':
-      dictAct('scope', arg);
-      break;
-    case 'dict-check':
-      dictAct('check');
-      break;
-    case 'dict-prev':
-      dictAct('move', -1);
-      break;
-    case 'dict-next':
-      dictAct('move', 1);
-      break;
-    case 'dict-close':
-      $('#dictDialog').close();
       break;
     case 'say': {
       // 단어 ▶ (이번 단어 · 지난 회차 단어 · 모아 복습): 소리는 글자 내용으로 저장되므로 어느 학습지에서 받았든 같은 단어·예문이면 그대로 씀
@@ -5315,7 +5317,6 @@ function handleAction(action, arg) {
       deleteOpen();
       break;
     case 'save':
-    case 'save-current':
       saveNow();
       break;
     case 'save-file':
@@ -5331,9 +5332,6 @@ function handleAction(action, arg) {
     case 'load-file':
       $('#fileInput').click();
       break;
-    case 'server-backup':
-      downloadServerBackup('');
-      break;
     case 'server-backups':
       openServerBackups();
       break;
@@ -5345,9 +5343,6 @@ function handleAction(action, arg) {
       break;
     case 'share':
       createShare();
-      break;
-    case 'shares':
-      openShares();
       break;
     case 'share-copy':
       copyShare(arg);
@@ -5435,10 +5430,6 @@ function handleAction(action, arg) {
       closeShelfIfNarrow();
       enterVocab(newVocab(), null);
       setStatus('새 단어 학습지');
-      break;
-    case 'vocab-open':
-      closeShelfIfNarrow();
-      openVocab(arg);
       break;
     case 'vocab-rows':
       state.words.push(...times(Number(arg) || 10, blank.word));
@@ -5655,16 +5646,16 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   if (!document.querySelector('dialog[open]')) saveNow();
 });
-// 받아쓰기: Ctrl+Enter 맞춰 보기 (맞춰 본 뒤에는 다음 문장)
+// 예문 받아쓰기: Ctrl+Enter 맞춰 보기 (맞춰 본 뒤에는 다음 문장)
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || !$('#dictDialog')?.open || !dict) return;
+  if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey) || e.isComposing || !$('#exDialog')?.open || exr?.mode !== 'dict') return;
   e.preventDefault();
-  const x = dictList()[dict.pos];
+  const x = exList()[exr.pos];
   if (!x) return;
-  if (dict.checked.has(x)) { if (dict.pos < dictList().length - 1) dictAct('move', 1); }
-  else dictAct('check');
+  if (exr.checked.has(x)) exAct('move', 1);
+  else exAct('check');
 });
-// 예문 모아보기: ←/→ 넘기기, Space 뜻 보기 · 휴대폰은 옆으로 밀어 넘기기
+// 예문: ←/→ 넘기기, Space 뜻 보기 · 휴대폰은 옆으로 밀어 넘기기
 document.addEventListener('keydown', (e) => {
   if (!exr || !$('#exDialog')?.open || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target.matches?.('input, textarea')) return;
@@ -5767,7 +5758,7 @@ else probeServer().then((ok) => {
   document.body.classList.add('serverless');
   offlineText = '이 기기에 저장됨';
   document.addEventListener('visibilitychange', () => { if (document.visibilityState !== 'visible') persist(); });
-  if (!isReviewing()) setStatus(syncText = session.syncable ? offlineText : localOnlyText);
+  if (!isReviewing()) setStatus(syncText = session.syncable ? offlineText : localText());
 }).catch(() => {}).then(runStartAction);
 let serverSyncStarted = false;
 function startServerSync() {

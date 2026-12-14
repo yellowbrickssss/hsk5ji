@@ -75,7 +75,7 @@
   // 서버 사이트: 서버 기록(api.php ?stats)으로만 셉니다. 기기에 남은 사본은 그 기기에서 학습지를 마지막으로 연 때에
   //   멈춰 있어서, 사본으로 세면 기기마다 수가 달라집니다. 서버에 닿지 않으면 세지 않습니다.
   // 서버 없이 쓰는 사이트: 이 기기 기록이 원본이므로 그것으로 셉니다.
-  const onServer = get(KEY + '.server') === '1';
+  let onServer = get(KEY + '.server') === '1';
   let myWords = null; // 내 단어: 한자 → 외움 (통계 창에 넘김). 아직 못 셌으면 null
   // 단어 = 단어 + 지난 회차 단어 (모아 복습·api.php archiveMeta와 같은 기준)
   const wordsOf = (L) => [...list(L?.words), ...list(L?.review)];
@@ -132,7 +132,7 @@
       return '서버에 연결하지 못함 (인터넷 연결을 확인해 주세요)';
     }
   }
-  if (onServer) loadServerCount(); else localCount();
+  const recount = () => (onServer ? loadServerCount() : localCount());
   // 통계 창 (stats.js): 바로 가기 아이콘과 쌓인 양 줄에서 엽니다. 서버 사이트는 열 때 다시 셉니다.
   async function showStats() {
     if (onServer) {
@@ -156,20 +156,37 @@
   });
 
   /* ---------- 저장 위치 · 백업 ---------- */
-  const server = get(KEY + '.server') === '1';
   const backup = json(KEY + '.backup', {});
-  let status;
-  if (server) status = '<b>서버에 저장</b> · 자동 동기화';
-  else {
-    const ago = backup.at ? Math.floor((Date.now() - backup.at) / DAY) : -1;
-    const when = ago < 0 ? '아직 백업한 적 없음' : ago === 0 ? '오늘 백업함' : `마지막 백업 ${ago}일 전`;
-    status = `<b>이 브라우저에만 저장</b> · ${isNew ? '가끔 「전체 백업」을 받아 두세요' : when}`;
-    if (ios && !standalone && !isNew) status += '<br>아이폰은 「홈 화면에 추가」로 써야 기록이 안전해요';
-    // 학습지의 백업 알림 띠와 같은 기준: 백업한 지 7일, 한 번도 안 했으면 쓰기 시작한 지 3일
-    const due = backup.at ? Date.now() - backup.at > 7 * DAY : backup.since && Date.now() - backup.since > 3 * DAY;
-    if (!isNew && due && !(backup.snooze && Date.now() < backup.snooze)) document.querySelector('a[href="note.html#backup"]').classList.add('nudge');
+  function showStatus() {
+    let status;
+    if (onServer) status = '<b>서버에 저장</b> · 자동 동기화';
+    else {
+      const ago = backup.at ? Math.floor((Date.now() - backup.at) / DAY) : -1;
+      const when = ago < 0 ? '아직 백업한 적 없음' : ago === 0 ? '오늘 백업함' : `마지막 백업 ${ago}일 전`;
+      status = `<b>이 브라우저에만 저장</b> · ${isNew ? '가끔 「전체 백업」을 받아 두세요' : when}`;
+      if (ios && !standalone && !isNew) status += '<br>아이폰은 「홈 화면에 추가」로 써야 기록이 안전해요';
+      // 학습지의 백업 알림 띠와 같은 기준: 백업한 지 7일, 한 번도 안 했으면 쓰기 시작한 지 3일
+      const due = backup.at ? Date.now() - backup.at > 7 * DAY : backup.since && Date.now() - backup.since > 3 * DAY;
+      if (!isNew && due && !(backup.snooze && Date.now() < backup.snooze)) document.querySelector('a[href="note.html#backup"]').classList.add('nudge');
+    }
+    $('#status').innerHTML = status;
   }
-  $('#status').innerHTML = status;
+
+  /* ---------- 서버가 있는 사이트인지 ---------- */
+  // 학습지(app.js probeServer)가 확인해 둔 값을 씁니다. 이 기기에서 학습지를 한 번도 안 열었으면 여기서 같은 방법으로 확인
+  async function probeServer() {
+    if (!['http:', 'https:'].includes(location.protocol)) return false;
+    try {
+      const res = await fetch('./api.php?ping=1', { cache: 'no-store' });
+      let ok = res.headers.get('X-Lesson-API') === '1';
+      if (!ok && res.ok && (res.headers.get('Content-Type') || '').includes('json')) ok = (await res.json().catch(() => null))?.api === 1;
+      set(KEY + '.server', ok ? '1' : '0');
+      return ok;
+    } catch (e) { return false; }
+  }
+  showStatus();
+  recount();
+  if (get(KEY + '.server') === null) probeServer().then((ok) => { if (!ok) return; onServer = true; showStatus(); recount(); });
 
   /* ---------- 버전 · 예전 주소 이사 안내 ---------- */
   $('#ver').textContent = `${APP_VERSION} · ${APP_UPDATED}`;

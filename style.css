@@ -4,6 +4,8 @@
 @font-face { font-family: 'Suit'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_suit@1.0/SUIT-SemiBold.woff2') format('woff2'); font-weight: 600; font-display: swap; }
 @font-face { font-family: 'Suit'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_suit@1.0/SUIT-Bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
 @font-face { font-family: 'Suit'; src: url('https://cdn.jsdelivr.net/gh/projectnoonnu/noonfonts_suit@1.0/SUIT-ExtraBold.woff2') format('woff2'); font-weight: 800; font-display: swap; }
+/* hidden 속성은 언제나 숨김 (요소마다 display를 정해도 이기도록 한 곳에서) */
+[hidden] { display: none !important; }
 
 /* =========================================================
    我的中文本 — 블랙 / 바나나 옐로우 / 화이트 (레트로 노트)
@@ -124,7 +126,6 @@ body.vocab .tb-mode { display: none; }
   padding: 8px 12px; font-size: 13px; white-space: nowrap;
 }
 .tb-item + .tb-item { border-top: 1px solid #333; }
-.tb-item[hidden] { display: none; }
 @media (hover: hover) { .tb-item:hover { background: var(--banana); color: var(--ink); } }
 a.tb-item, a.tb-btn, a.mini { display: block; text-decoration: none; }
 a.tb-btn, a.mini { display: inline-block; color: inherit; }
@@ -570,13 +571,11 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 #picBody .pic-ans p { font-size: 16px; line-height: 1.9; }
 @media (max-width: 680px) { #picDialog > .pic-lead { margin: 12px 18px 0; } #picBody { padding: 4px 18px 14px; } }
 /* 받아쓰기 창 */
-#dictDialog > .pic-lead { margin: 14px 24px 0; font-size: 13px; color: var(--muted); }
-#dictBody { padding: 8px 24px 16px; overflow: auto; max-height: calc(100vh - 190px); max-height: calc(100dvh - 190px); }
 .dict-top .seg { margin-left: 0; }
 .dict-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .dict-pos { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .dict-play { display: flex; gap: 8px; margin-bottom: 10px; }
-.dict-play .dict-say { min-width: 96px; }
+.dict-play .ex-say { min-width: 96px; }
 #dictMine { width: 100%; font-size: 18px; line-height: 34px; background-image: repeating-linear-gradient(transparent 0 33px, var(--rule) 33px 34px); resize: vertical; }
 .dict-tools { display: flex; justify-content: flex-end; margin: 8px 0 4px; }
 .dict-res { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
@@ -584,10 +583,6 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .dict-lbl .ok { margin-left: 6px; font-weight: 700; }
 .dict-zh { margin: 0; font-size: 18px; line-height: 1.9; word-break: break-all; }
 .dict-from { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
-#dictDialog > .key-tools .dict-nav { display: flex; gap: 8px; margin-right: auto; }
-#dictDialog > .key-tools .dict-nav[hidden] { display: none; }
-#dictDialog > .key-tools .dict-nav .ghost { margin-right: 0; }
-@media (max-width: 680px) { #dictDialog > .pic-lead { margin: 12px 18px 0; } #dictBody { padding: 8px 18px 14px; } }
 /* 예문 모아보기 */
 #exBody { padding: 14px 24px 16px; overflow: auto; max-height: calc(100vh - 150px); max-height: calc(100dvh - 150px); }
 .ex-card { padding: 18px 16px 12px; border: 1px solid var(--line); border-radius: var(--r); cursor: pointer; }
@@ -604,12 +599,10 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .ex-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
 .ex-meta .dict-from { margin: 0; }
 #exDialog > .key-tools .dict-nav { display: flex; gap: 8px; margin-right: auto; }
-#exDialog > .key-tools .dict-nav[hidden] { display: none; }
 #exDialog > .key-tools .dict-nav .ghost { margin-right: 0; }
 @media (max-width: 680px) { #exBody { padding: 12px 18px 14px; } .ex-zh { font-size: 21px; } }
 /* AI: 오른쪽 아래 ＋ 버튼 → 사진으로 풀기 · 문제 만들기 + 창 */
 .ai-fab { position: fixed; right: 22px; bottom: 22px; z-index: 25; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.ai-fab[hidden] { display: none; }
 .ai-fab-menu { display: flex; flex-direction: column; gap: 10px; opacity: 0; transform: translateY(12px) scale(.8); pointer-events: none; transition: opacity .15s, transform .15s; }
 .ai-fab.open .ai-fab-menu { opacity: 1; transform: none; pointer-events: auto; }
 .ai-fab-sub {
@@ -626,7 +619,6 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
   display: grid; place-items: center; border: 2px solid var(--ink); border-radius: 50%;
   background: var(--banana); color: var(--ink); box-shadow: var(--pop); cursor: pointer;
 }
-.gen-fab[hidden] { display: none; }
 .gen-fab svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .gen-fab:active { transform: translate(2px, 2px); box-shadow: var(--pop-sm); }
 .gen-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; padding: 14px 24px 4px; }
@@ -681,11 +673,9 @@ body.hide-pinyin .hp:not(.peek) *, body.hide-meaning .hm:not(.peek) * { color: t
 .gen-meta span { float: right; }
 @media (max-width: 680px) { .gen-meta span { float: none; display: block; margin-top: 2px; } }
 #genDialog > .key-tools #genWords { margin-right: 8px; }
-#genDialog > .key-tools #genWords[hidden] { display: none; }
 #genDialog .pic-ans .say { margin-left: 4px; }
 #snapNote { flex: 1 1 150px; min-width: 0; padding: 6px 8px; }
 #snapModel { flex: 1 1 140px; min-width: 0; padding: 6px 8px; font-size: 13px; }
-.gen-bar[hidden], .snap-bar .mini[hidden] { display: none; }
 .snap-thumb { float: right; max-width: 96px; max-height: 96px; margin: 0 0 8px 10px; border: 1px solid var(--line); border-radius: var(--r); object-fit: cover; }
 .snap-thumb.big { display: block; float: none; margin: 8px auto 0; max-width: 160px; max-height: 160px; }
 .snap-why { margin: 6px 0 0; padding-left: 18px; font-size: 13px; color: #444; }
@@ -843,10 +833,8 @@ body.mode-edit .grade-print { display: none; }
 .key-field .f { display: block; margin-top: 2px; font: 400 15px var(--kr); color: var(--ink); }
 .key-field .f[readonly] { color: var(--muted); border-bottom-style: dotted; }
 .key-note { margin: 0 0 12px; font-size: 13px; color: var(--muted); }
-.key-field[hidden], .key-note[hidden] { display: none; }
 /* 서버 접속 질문: 정해 둔 질문을 답 칸 위에 크게 */
 .key-q { margin: 0 0 12px; padding: 8px 10px; border-left: 3px solid var(--banana); background: var(--banana-pale); font-size: 15px; font-weight: 600; color: var(--ink); }
-.key-q[hidden] { display: none; }
 /* 서버가 있는 사이트에서 접속하기 전: 학습지를 가림 (접속 창만 보임) */
 body.locked > :not(dialog) { visibility: hidden; }
 .key-remember { display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; margin: 2px 0 8px; font: 600 13px var(--kr); color: var(--ink); cursor: pointer; }
@@ -1196,7 +1184,6 @@ body:not(.has-server) .server-only { display: none; }
   margin-top: 20px; padding: 14px 16px 14px;
   background: var(--banana-pale); border: 2px solid var(--ink); border-radius: var(--r); box-shadow: var(--pop);
 }
-.home-welcome[hidden] { display: none; }
 .home-welcome h2 { margin: 0 0 8px; font-size: 16px; }
 .home-welcome h2::before { content: '▣ '; color: var(--ink); }
 .home-lead { margin: 0 0 10px; font-size: 13px; }
@@ -1238,7 +1225,6 @@ body.is-ios .ios-only { display: inline; }
 
 /* 쌓인 양 한 줄 */
 .home-stats { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin-top: 12px; padding: 0 2px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; text-align: left; cursor: pointer; }
-.home-stats[hidden] { display: none; }
 .home-stats b { font: 600 15px var(--mono); color: var(--ink); }
 .home-stats span { color: #bbb; }
 @media (hover: hover) { .home-stats:hover b { text-decoration: underline; text-decoration-color: var(--banana); text-decoration-thickness: 3px; } }

@@ -1249,10 +1249,23 @@ if (isset($_GET['archive'])) {
         if (!writeJson($adir, $indexFile, $index)) failRequest(500, 'Cannot save archive index');
     }
 
+    $conflicts = [];
     if ($add || $remove) {
         $byId = [];
         foreach ($index as $m) $byId[$m->id] = $m;
         foreach ($add as $e) {
+            // base: 이 기기가 고치기 시작할 때 본 서버 버전 ('' = 서버에 없던 기록). 그 뒤 다른 기기가 바꿨으면 덮어쓰지 않고
+            // conflicts로 돌려보내 앱이 서버 최신본에 다시 맞추게 합니다. base가 없는 예전 앱은 예전처럼 덮어씀.
+            if (property_exists($e, 'base')) {
+                $base = $e->base;
+                unset($e->base);
+                $now = isset($byId[$e->id]) ? $byId[$e->id]->savedAt : '';
+                if (is_string($base) && $base !== $now) {
+                    $conflicts[] = $e->id;
+                    $get[] = $e->id;
+                    continue;
+                }
+            }
             if (!writeJson($adir, "$adir/{$e->id}.json", $e)) failRequest(500, 'Cannot save archive entry');
             $byId[$e->id] = archiveMeta($e);
         }
@@ -1266,7 +1279,7 @@ if (isset($_GET['archive'])) {
     }
 
     $entries = [];
-    foreach ($get as $id) {
+    foreach (array_unique($get) as $id) {
         $path = "$adir/$id.json";
         if (!file_exists($path)) continue;
         $e = json_decode((string) @file_get_contents($path));
@@ -1274,7 +1287,7 @@ if (isset($_GET['archive'])) {
     }
     flock($lock, LOCK_UN);
     fclose($lock);
-    echo json_encode(['library' => $index, 'entries' => $entries], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['library' => $index, 'entries' => $entries, 'conflicts' => $conflicts], JSON_UNESCAPED_UNICODE);
     exit;
 }
 if (!property_exists($body, 'baseAt')
