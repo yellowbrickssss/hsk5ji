@@ -2223,43 +2223,25 @@ function usePicSet() {
   render();
   document.getElementById('sec-write')?.scrollIntoView({ block: 'start' });
 }
-/* ========================= 받아쓰기 (듣기 문장) =========================
-   지금 학습지와 보관함 기록의 듣기 「들린 내용」을 문장으로 나눠 모읍니다. 들은 문장을 적고 원문과 맞춰 봅니다.
-   다시 듣기는 몇 번이든 됩니다. 결과는 저장하지 않습니다 (창을 닫으면 사라짐). */
-const DICT_SPEAKER = /^\s*(?:男[一二12]?|女[一二12]?|问|答|旁白|[AB甲乙])\s*[:：]\s*/;
-function dictSplit(script) {
-  const out = [];
-  for (const line of String(script ?? '').split(/\n+/)) {
-    for (const part of line.match(/[^。！？!?；;…]+(?:[。！？!?；;…]+[”’」』"']?)?/g) || []) {
-      const t = zhOnly(part).replace(DICT_SPEAKER, '').trim();
-      if ((t.match(/\p{Script=Han}/gu) || []).length >= 4) out.push(t);
-    }
-  }
-  return out;
+/* ========================= 받아쓰기 (예문) =========================
+   지금 학습지와 보관함 기록의 단어 예문(예문 모아보기와 같은 목록)을 섞어서 하나씩 들려줍니다. 기기 음성.
+   들은 문장을 적고 원문과 맞춰 봅니다. 결과는 저장하지 않습니다 (창을 닫으면 사라짐). */
+function shuffled(list) {
+  const o = [...list];
+  for (let k = o.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [o[k], o[j]] = [o[j], o[k]]; }
+  return o;
 }
 function dictGather() {
-  const cur = isReviewing() ? draftState : state;
-  const seen = new Set(), here = [], all = [];
-  const add = (L, from, list) => {
-    (L?.listening || []).forEach((q, i) => dictSplit(q.script).forEach((zh) => {
-      const k = dictKey(zh);
-      if (seen.has(k)) return;
-      seen.add(k);
-      const x = { zh, from: `${from} · L${i + 1}` };
-      list.push(x);
-      if (list !== all) all.push(x);
-    }));
-  };
-  if (cur && !isVocabLesson(cur)) add(cur, '지금 학습지', here);
-  const recs = library.filter((x) => x.lesson && !isVocabLesson(x.lesson) && !(session.archiveId && x.id === session.archiveId && here.length))
-    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || String(b.savedAt || '').localeCompare(String(a.savedAt || '')));
-  for (const e of recs) add(normalize(e.lesson), `${String(e.date || '').replace(/-/g, '.')} ${e.title || '제목 없음'}`.trim(), all);
-  return { here, all };
+  const all = exGather().map((x) => ({ zh: zhOnly(exSplit(x.w.example)[0]), from: `${x.from} · ${x.w.hanzi}`, here: x.from === '지금 학습지' }))
+    .filter((x) => (x.zh.match(/\p{Script=Han}/gu) || []).length >= 2);
+  return { here: shuffled(all.filter((x) => x.here)), all: shuffled(all) };
 }
 // 비교는 한자·숫자·영문만 (문장부호와 띄어쓰기는 들리지 않으므로 뺌)
 const dictKey = (s) => [...String(s ?? '')].filter((c) => /[\p{L}\p{N}]/u.test(c)).join('');
 let dict = null; // { here, all, scope, pos, typed: Map, checked: Set }
-function openDictation() {
+async function openDictation() {
+  if (library.some((x) => !x.lesson) && !(await loadAllEntries())) return;
+  setStatus(syncText);
   const { here, all } = dictGather();
   dict = { here, all, scope: here.length ? 'here' : 'all', pos: 0, typed: new Map(), checked: new Set() };
   showDictation();
@@ -2282,7 +2264,7 @@ function showDictation() {
   const tab = (v, label, n) => `<button type="button" class="mini${dict.scope === v ? ' on' : ''}" data-action="dict-scope" data-arg="${v}"${n ? '' : ' disabled'}>${label} <small>${n}</small></button>`;
   const seg = `<div class="dict-top"><span class="seg">${tab('here', '지금 학습지', dict.here.length)}${tab('all', '전체 기록', dict.all.length)}</span>${list.length ? `<span class="dict-pos">${dict.pos + 1} / ${list.length}</span>` : ''}</div>`;
   if (!list.length) {
-    $('#dictBody').innerHTML = seg + empty('모을 문장이 없습니다 · 학습지 편집의 듣기 「들린 내용」 칸에 적은 문장이 여기에 모입니다');
+    $('#dictBody').innerHTML = seg + empty('모을 예문이 없습니다 · 단어의 「예문」 칸에 적은 문장이 여기에 나옵니다');
     $('#dictFoot').hidden = true;
     return;
   }
@@ -2408,9 +2390,7 @@ function exAct(kind, arg) {
   if (kind === 'shuffle') {
     if (exr.order) exr.order = null;
     else {
-      const o = exr.all.map((_, i) => i);
-      for (let k = o.length - 1; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [o[k], o[j]] = [o[j], o[k]]; }
-      exr.order = o;
+      exr.order = shuffled(exr.all.map((_, i) => i));
     }
     exr.pos = 0; exr.open = false;
   }
