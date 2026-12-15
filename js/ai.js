@@ -1367,8 +1367,14 @@ function aiSettings() {
       ${i.set ? '<button type="button" class="mini ghost" data-action="ai-remove">키 지우기</button>' : ''}</form>
     ${i.set && (i.ttsModels || []).length ? `<div class="ai-form ai-tts"><span class="lbl">읽어 주기</span>
       <select class="f" data-ai="tts" aria-label="읽어 주기"><option value="">기기 음성</option>${i.ttsModels.map((m) => `<option value="${esc(m)}"${m === i.tts ? ' selected' : ''}>Gemini ${esc(short(m))}</option>`).join('')}</select>
-      ${i.tts ? '<button type="button" class="mini ghost" data-action="tts-clear" data-arg="lesson">이 학습지 음성 지우기</button><button type="button" class="mini ghost" data-action="tts-clear">모두 지우기</button>' : ''}</div>` : ''}
+</div>` : ''}
     <p class="set-ver" id="aiMsg">키는 서버에만 저장됩니다. 무료 키로 보낸 글은 Google이 제품 개선에 쓸 수 있습니다.</p></section>`;
+}
+// 설정 「서버 파일 정리」 칸의 AI 음성 줄 (Gemini 읽어 주기를 켰을 때만)
+function aiFilesRow() {
+  if (!aiInfo?.tts) return '';
+  return `<div class="set-line"><span class="lbl">AI 음성</span>
+    <button type="button" class="mini" data-action="tts-clear" data-arg="lesson">이 학습지</button><button type="button" class="mini" data-action="tts-clear">모두</button></div>`;
 }
 document.addEventListener('change', async (e) => {
   const k = e.target.dataset?.ai;

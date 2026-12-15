@@ -711,7 +711,7 @@ function vocabCard(list, lead = '', no = 'W') {
     const again = c.keys.filter((k) => c.marks[k] === 'no');
     return section('sec-words', no, '카드로 외우기', `卡片 · ${c.keys.length}장`,
       `${lead}<div class="vcard vc-done"><p class="vc-big">한 바퀴 끝!</p><p class="vc-sub">이번 바퀴 외움 <b>${yes}</b> · 아직 <b>${again.length}</b></p></div>
-      <div class="vc-tools">${again.length ? `<button class="mini on" data-action="card-again">아직인 ${again.length}개만 다시</button>` : ''}<button class="mini" data-action="card-restart">못 외운 단어로 새로 섞기</button><button class="mini ghost" data-action="card-all">전체 다시</button></div>`);
+      <div class="vc-tools">${again.length ? `<button class="mini on" data-action="card-again">아직인 ${again.length}개만 다시</button>` : ''}<button class="mini" data-action="card-restart">못 외운 단어로 새로 섞기</button><button class="mini" data-action="card-all">전체 다시</button></div>`);
   }
   const w = cardWord(c.keys[c.pos]);
   const i = state.words.indexOf(w);
@@ -726,7 +726,7 @@ function vocabCard(list, lead = '', no = 'W') {
     </div>`;
   const pct = Math.round((c.pos / c.keys.length) * 100);
   return section('sec-words', no, '카드로 외우기', `卡片 · ${c.pos + 1} / ${c.keys.length}`,
-    `${lead}<div class="word-tools no-print">${dirSeg}<button class="mini ghost" data-action="card-restart">새로 섞기</button></div>
+    `${lead}<div class="word-tools no-print">${dirSeg}<button class="mini" data-action="card-restart">새로 섞기</button></div>
     <div class="vc-progress"><span style="width:${pct}%"></span></div>
     <div class="vcard${c.flip ? ' flipped' : ''}${isKnown(w) ? ' was-known' : ''}" data-action="card-flip" role="button" tabindex="0" aria-label="카드 뒤집기">
       <span class="vc-no">${c.pos + 1} / ${c.keys.length}${isKnown(w) ? ' · 외운 단어' : ''}</span>
@@ -734,7 +734,7 @@ function vocabCard(list, lead = '', no = 'W') {
       ${c.flip ? back : ''}
     </div>
     <div class="vc-tools">
-      <button class="mini ghost" data-action="card-prev"${c.pos ? '' : ' disabled'}>이전</button>
+      <button class="mini" data-action="card-prev"${c.pos ? '' : ' disabled'}>이전</button>
       <button class="mini vc-no-btn" data-action="card-mark" data-arg="no">✗ 아직</button>
       <button class="mini vc-yes-btn" data-action="card-mark" data-arg="yes">✓ 외웠음</button>
     </div>`);

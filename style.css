@@ -1539,6 +1539,8 @@ body.share-mode .save-status { margin-left: auto; }
 .ai-form .f { flex: 1 1 200px; min-width: 0; }
 .ai-tts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .ai-tts .lbl { flex: 0 0 auto; }
+.set-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.set-line .lbl { min-width: 54px; }
 
 /* ---------- 바로 가기 (학습지 맨 위, 내리면 도구 막대 밑에 붙음) ---------- */
 .jump {

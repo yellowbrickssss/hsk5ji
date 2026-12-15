@@ -198,8 +198,7 @@ async function openServerBackups() {
       ? data.backups.map((b) => `<div class="bk-row"><b>${esc(b.date.replace(/-/g, '.'))}</b><small>${kb(b.size)}</small>`
         + `<button class="mini ghost" data-action="backup-get" data-arg="${esc(b.date)}">받기</button>`
         + `<button class="mini" data-action="backup-restore" data-arg="${esc(b.date)}">불러오기</button></div>`).join('')
-      : '<p class="bk-note">아직 자동 백업이 없습니다. 내일부터 하루 한 번 쌓입니다.</p>')
-    + '<p class="bk-note"><button class="mini ghost" data-action="files-cleanup">쓰지 않는 파일 정리</button> 지운 문항의 듣기 파일 등</p>';
+      : '<p class="bk-note">아직 자동 백업이 없습니다. 내일부터 하루 한 번 쌓입니다.</p>');
   $('#backupsDialog').showModal();
 }
 // 어느 학습지·백업에도 없는 듣기 파일(하루 지난 것)과 옛 음성 파일을 서버에서 지움
@@ -211,7 +210,9 @@ async function filesCleanup(btn) {
     const data = await res.json().catch(() => null);
     if (res.status === 401) { authLost(); return; }
     if (!res.ok || !data) throw new Error(String(res.status));
-    btn.textContent = data.removed ? `${data.removed}개 · ${fmtSize(data.bytes)} 지움` : '지울 파일 없음';
+    const msg = data.removed ? `${data.removed}개 · ${fmtSize(data.bytes)} 지움` : '지울 파일 없음';
+    btn.textContent = msg;
+    alert(data.removed ? `다 지웠습니다. (${msg})` : '지울 파일이 없습니다.');
   } catch (e) {
     btn.disabled = false;
     alert(`정리하지 못했습니다. 잠시 뒤 다시 시도해 주십시오. (${e.message || '연결 실패'})`);
@@ -391,7 +392,7 @@ function audioRemove(path) {
   const q = getPath(state, path);
   if (!q?.audio?.id || !confirm('이 문항의 듣기 파일을 지우시겠습니까?')) return;
   if (player.id === q.audio.id) resetPlayer();
-  delete q.audio; // 서버 파일은 남김 (되돌리기용). 「쓰지 않는 파일 정리」로 지움
+  delete q.audio; // 서버 파일은 남김 (되돌리기용). 설정 「서버 파일 정리」로 지움
   persist();
   render();
 }
