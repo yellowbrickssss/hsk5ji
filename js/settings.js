@@ -34,6 +34,7 @@ function renderSettings() {
       <button type="button" class="mini" data-action="device-signout">이 기기에서 접속 해제</button></section>` : ''}
     ${web ? `<section><h4>공유 링크</h4><div id="setShares">${setSharesHtml || '<p class="set-ver">불러오는 중…</p>'}</div></section>` : ''}
     ${aiSettings()}
+    ${ttsSettings()}
     ${web ? `<section><h4>서버 파일 정리</h4><div class="set-line"><span class="lbl">mp3</span>
       <button type="button" class="mini" data-action="files-cleanup">안 쓰는 mp3 지우기</button></div>${aiFilesRow()}
       <p class="set-ver">mp3는 어느 학습지에도 없는 것만 지웁니다</p></section>` : ''}

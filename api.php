@@ -274,9 +274,11 @@ function aiSave($aiFile, $dir, $conf) {
     }
     if (function_exists('opcache_invalidate')) @opcache_invalidate($aiFile, true);
 }
-function aiStatus($c) {
+// tts: 읽어 주기 엔진 ('' = 기기 음성 · 'qwen' · Gemini 음성 모델 이름)
+function aiStatus($c, $q) {
     return ['set' => !!$c, 'model' => $c['model'] ?? '', 'models' => $c['models'] ?? [], 'hint' => $c ? substr($c['key'], -4) : '',
-        'tts' => $c['tts'] ?? '', 'ttsModels' => $c['ttsModels'] ?? [], 'voice' => $c['voice'] ?? 'Kore', 'lite' => $c ? aiLite($c['models'] ?? []) : []];
+        'tts' => $q && !empty($q['on']) ? 'qwen' : ($c['tts'] ?? ''), 'ttsModels' => $c['ttsModels'] ?? [], 'voice' => $c['voice'] ?? 'Kore', 'lite' => $c ? aiLite($c['models'] ?? []) : [],
+        'qwen' => ['set' => !!$q, 'hint' => $q ? substr($q['key'], -4) : '', 'voice' => $q['voice'] ?? 'Cherry', 'voices' => QWEN_VOICES]];
 }
 function pcmWav($pcm, $rate) {
     return 'RIFF' . pack('V', 36 + strlen($pcm)) . 'WAVEfmt ' . pack('VvvVVvv', 16, 1, 1, $rate, $rate * 2, 2, 16) . 'data' . pack('V', strlen($pcm)) . $pcm;
@@ -297,6 +299,119 @@ function ttsLog($dir, $e) {
 // 줄 앞 「@목소리@」: 듣기 대화의 남·여 목소리
 function aiLineVoice($l, $default) {
     return preg_match('/^@([A-Za-z]{2,20})@(.*)$/su', $l, $m) ? [$m[1], $m[2]] : [$default, $l];
+}
+// 읽어 주기 엔진 Qwen3-TTS (Alibaba Cloud DashScope, 싱가포르). 키는 data/qwen.php에만 두고 브라우저에는 보내지 않음.
+//  Gemini 키와 따로: Gemini 키 없이도 씀. on = 읽어 주기를 Qwen으로.
+$qwenFile = $dir . '/qwen.php';
+$qwenBase = getenv('HSK_QWEN_BASE') ?: 'https://dashscope-intl.aliyuncs.com/api/v1'; // 로컬 시험용으로 바꿀 수 있음
+const QWEN_TTS = 'qwen3-tts-flash';
+const QWEN_VOICES = ['Cherry', 'Serena', 'Ethan', 'Neil', 'Chelsie', 'Maia', 'Kai'];
+const QWEN_MAX = 600; // 한 번에 읽을 수 있는 글자 수
+function qwenConf($f) {
+    clearstatcache(true, $f);
+    $c = is_file($f) ? (include $f) : null;
+    return is_array($c) && is_string($c['key'] ?? null) && $c['key'] !== '' ? $c : null;
+}
+function qwenSave($f, $dir, $c) {
+    $php = "<?php\n// 읽어 주기 Qwen3-TTS(DashScope) API 키. 앱 설정에서 바꾸거나 지웁니다. 저장소에 올리지 않습니다.\nreturn " . var_export($c, true) . ";\n";
+    $tmp = @tempnam($dir, '.qwen-');
+    if ($tmp === false || @file_put_contents($tmp, $php) !== strlen($php) || !@rename($tmp, $f)) {
+        if ($tmp !== false) @unlink($tmp);
+        failRequest(500, 'Cannot save TTS settings');
+    }
+    if (function_exists('opcache_invalidate')) @opcache_invalidate($f, true);
+}
+// 듣기 대화의 Gemini 목소리 이름(@Charon@ 등)을 Qwen 목소리로
+function qwenVoice($v) {
+    return ['Charon' => 'Ethan', 'Kore' => 'Cherry', 'Puck' => 'Neil'][$v] ?? (in_array($v, QWEN_VOICES, true) ? $v : 'Cherry');
+}
+// 여러 HTTP 요청을 한꺼번에 (curl이 없으면 하나씩). $reqs: [[url, 헤더 배열, 본문 문자열 또는 null], ...] → [[상태, 응답 문자열], ...]
+function httpMany($reqs, $wait) {
+    $out = [];
+    if (function_exists('curl_multi_init')) {
+        $mh = curl_multi_init();
+        $hs = [];
+        foreach ($reqs as $k => [$url, $headers, $body]) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers, CURLOPT_TIMEOUT => $wait, CURLOPT_CONNECTTIMEOUT => 10]);
+            if ($body !== null) { curl_setopt($ch, CURLOPT_POST, true); curl_setopt($ch, CURLOPT_POSTFIELDS, $body); }
+            curl_multi_add_handle($mh, $ch);
+            $hs[$k] = $ch;
+        }
+        do { $st = curl_multi_exec($mh, $run); if ($run) curl_multi_select($mh, 1); } while ($run && $st === CURLM_OK);
+        foreach ($hs as $k => $ch) {
+            $raw = curl_multi_getcontent($ch);
+            $out[$k] = [(int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE), is_string($raw) ? $raw : ''];
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+        }
+        curl_multi_close($mh);
+        return $out;
+    }
+    foreach ($reqs as $k => [$url, $headers, $body]) {
+        $ctx = stream_context_create(['http' => ['method' => $body === null ? 'GET' : 'POST', 'header' => implode("\r\n", $headers),
+            'content' => (string) $body, 'timeout' => $wait, 'ignore_errors' => true]]);
+        $raw = @file_get_contents($url, false, $ctx);
+        $out[$k] = [preg_match('#^HTTP/\S+ (\d{3})#', $http_response_header[0] ?? '', $m) ? (int) $m[1] : 0, is_string($raw) ? $raw : ''];
+    }
+    return $out;
+}
+// 600자 넘는 글은 문장 끝에서 나눔
+function qwenParts($t) {
+    $parts = [];
+    $cur = '';
+    foreach (preg_split('/(?<=[。！？!?；;\n])/u', $t, -1, PREG_SPLIT_NO_EMPTY) ?: [$t] as $s) {
+        while (mb_strlen($s, 'UTF-8') > QWEN_MAX) { $parts[] = mb_substr($s, 0, QWEN_MAX, 'UTF-8'); $s = mb_substr($s, QWEN_MAX, null, 'UTF-8'); }
+        if ($cur !== '' && mb_strlen($cur . $s, 'UTF-8') > QWEN_MAX) { $parts[] = $cur; $cur = ''; }
+        $cur .= $s;
+    }
+    if (trim($cur) !== '') $parts[] = $cur;
+    return array_values(array_filter(array_map('trim', $parts), 'strlen'));
+}
+// 글 여러 개를 Qwen으로 (4개씩 함께). $jobs: [[글, 목소리], ...] → [['wav' => …] 또는 ['fail' => [...]], ...]
+//  답의 output.audio.url(24시간만 열리는 wav)을 바로 받아 옴. 600자 넘는 글은 나눠 읽고 0.3초 쉼으로 이음.
+function qwenSynth($base, $key, $jobs) {
+    $calls = [];
+    foreach ($jobs as $j => [$text, $voice]) foreach (qwenParts($text) as $p) $calls[] = [$j, $p, $voice];
+    $res = [];
+    $fail = [];
+    foreach (array_chunk($calls, 4, true) as $group) {
+        $reqs = [];
+        foreach ($group as $c => [$j, $p, $voice]) $reqs[$c] = [$base . '/services/aigc/multimodal-generation/generation',
+            ['Authorization: Bearer ' . $key, 'Content-Type: application/json'],
+            json_encode(['model' => QWEN_TTS, 'input' => ['text' => $p, 'voice' => $voice, 'language_type' => 'Chinese']], JSON_UNESCAPED_UNICODE)];
+        $got = httpMany($reqs, 60);
+        $gets = [];
+        foreach ($got as $c => [$st, $raw]) {
+            $r = json_decode($raw, true);
+            $url = is_array($r) ? (string) ($r['output']['audio']['url'] ?? '') : '';
+            $data = is_array($r) ? (string) ($r['output']['audio']['data'] ?? '') : '';
+            if ($st === 200 && $url !== '') $gets[$c] = [$url, [], null];
+            elseif ($st === 200 && $data !== '') $res[$c] = base64_decode($data);
+            else $fail[$calls[$c][0]] = ['error' => 'Qwen error', 'qwen' => $st === 200 ? 500 : $st,
+                'detail' => substr(is_array($r) ? trim(($r['code'] ?? '') . ': ' . ($r['message'] ?? ''), ': ') : '', 0, 300)];
+        }
+        foreach (httpMany($gets, 60) as $c => [$st, $wav]) {
+            if ($st === 200 && strlen($wav) > 44) $res[$c] = $wav;
+            else $fail[$calls[$c][0]] = ['error' => 'Qwen error', 'qwen' => $st ?: 0, 'detail' => '음성 파일 받기 실패'];
+        }
+    }
+    $out = [];
+    foreach ($jobs as $j => $x) {
+        if (isset($fail[$j])) { $out[$j] = ['fail' => $fail[$j]]; continue; }
+        $pcm = [];
+        $rate = 24000;
+        foreach ($calls as $c => [$jj]) if ($jj === $j) {
+            [$p, $rate] = substr($res[$c], 0, 4) === 'RIFF' ? wavPcm($res[$c]) : [$res[$c], 24000];
+            $pcm[] = $p;
+        }
+        $out[$j] = ['wav' => pcmWav(implode(str_repeat("\0\0", (int) ($rate * 0.3)), $pcm), $rate)];
+    }
+    return $out;
+}
+// 듣기 대화의 「男：」 같은 표시는 읽지 않음
+function ttsPlain($text) {
+    return trim(preg_replace('/\s*(?<![\p{Han}A-Za-z])(?:男[一二12]?|女[一二12]?|问|答|旁白|[AB甲乙])\s*[:：]\s*/u', "\n", $text));
 }
 // 여러 줄을 이어 읽은 소리를 줄마다 나눔. 먼저 문장(。！？)마다 잘라 줄별로 다시 붙이고(문장 사이 0.4초),
 // 안 맞으면 줄 경계만 찾아 자름 (자를 곳이 적어 더 잘 맞음). 둘 다 안 되면 null.
@@ -388,12 +503,13 @@ if (isset($_GET['ai'])) {
     $phpLimit0 = (int) ini_get('max_execution_time');
     $what = (string) $_GET['ai'];
     $conf = aiConf($aiFile);
+    $qconf = qwenConf($qwenFile);
     if ($what === 'log' && $method === 'GET') {
         echo json_encode(['log' => json_decode((string) @file_get_contents($dir . '/tts-log.json'), true) ?: []], JSON_UNESCAPED_UNICODE);
         exit;
     }
     if ($what === 'status' && $method === 'GET') {
-        echo json_encode(aiStatus($conf), JSON_UNESCAPED_UNICODE);
+        echo json_encode(aiStatus($conf, $qconf), JSON_UNESCAPED_UNICODE);
         exit;
     }
     if ($method !== 'POST') failRequest(405, 'Method not allowed');
@@ -405,7 +521,7 @@ if (isset($_GET['ai'])) {
     if ($what === 'config') {
         if (!empty($body->remove)) {
             @unlink($aiFile);
-            echo json_encode(aiStatus(null));
+            echo json_encode(aiStatus(null, $qconf), JSON_UNESCAPED_UNICODE);
             exit;
         }
         $key = is_string($body->key ?? null) ? trim($body->key) : '';
@@ -424,12 +540,36 @@ if (isset($_GET['ai'])) {
         $model = is_string($body->model ?? null) ? trim($body->model) : ($conf['model'] ?? '');
         if (!in_array($model, $models, true)) $model = aiPickModel($aiBase, $use, $models);
         // 읽어 주기: '' = 기기 음성, 모델 이름 = Gemini 음성 (켤 때 고른 게 없으면 목록 맨 위)
-        $tts = is_string($body->tts ?? null) ? trim($body->tts) : ($conf['tts'] ?? '');
+        $tts = is_string($body->tts ?? null) && $body->tts !== 'qwen' ? trim($body->tts) : ($conf['tts'] ?? '');
         if ($tts !== '' && !in_array($tts, $ttsModels, true)) $tts = $ttsModels[0] ?? '';
         $voice = is_string($body->voice ?? null) && preg_match('/^[A-Za-z]{2,20}$/D', $body->voice) ? $body->voice : ($conf['voice'] ?? 'Kore');
         $next = ['key' => $use, 'model' => $model, 'models' => $models, 'tts' => $tts, 'ttsModels' => $ttsModels, 'voice' => $voice];
         aiSave($aiFile, $dir, $next);
-        echo json_encode(aiStatus($next), JSON_UNESCAPED_UNICODE);
+        // 읽어 주기를 Gemini·기기 음성으로 고르면 Qwen은 끔
+        if ($qconf && is_string($body->tts ?? null) && $body->tts !== 'qwen' && !empty($qconf['on'])) { $qconf['on'] = 0; qwenSave($qwenFile, $dir, $qconf); }
+        echo json_encode(aiStatus($next, $qconf), JSON_UNESCAPED_UNICODE);
+        exit;
+    }
+    if ($what === 'qwen') {
+        // {key?, voice?, on?} · {remove}. 새 키는 짧은 글 하나를 읽혀 보아 확인하고, 처음 넣을 때 읽어 주기를 Qwen으로 켬
+        if (!empty($body->remove)) {
+            @unlink($qwenFile);
+            echo json_encode(aiStatus($conf, null), JSON_UNESCAPED_UNICODE);
+            exit;
+        }
+        $key = is_string($body->key ?? null) ? trim($body->key) : '';
+        if ($key === '' && !$qconf) failRequest(400, 'No key');
+        if ($key !== '' && !preg_match('/^[\w.-]{20,200}$/D', $key)) failRequest(400, 'Invalid key');
+        $next = $qconf ?: ['key' => '', 'voice' => 'Cherry', 'on' => 1];
+        if (is_string($body->voice ?? null) && in_array($body->voice, QWEN_VOICES, true)) $next['voice'] = $body->voice;
+        if (isset($body->on)) $next['on'] = $body->on ? 1 : 0;
+        if ($key !== '') {
+            $r = qwenSynth($qwenBase, $key, [['你好', $next['voice']]])[0];
+            if (isset($r['fail'])) { echo json_encode(['error' => 'Key check failed', 'aiFail' => 1] + $r['fail'], JSON_UNESCAPED_UNICODE); exit; }
+            $next['key'] = $key;
+        }
+        qwenSave($qwenFile, $dir, $next);
+        echo json_encode(aiStatus($conf, $next), JSON_UNESCAPED_UNICODE);
         exit;
     }
 
@@ -454,18 +594,28 @@ if (isset($_GET['ai'])) {
     };
     // 음성 파일: data/tts/l_<sha1(모델|목소리|글)>.mp3 (막 받은 것은 .wav, 앱이 mp3로 바꿔 ?ai=tts-save로 다시 올림)
     // 설정에서 음성 모델을 바꿔도 다른 모델로 받아 둔 소리를 그대로 씀.
+    //  Qwen은 qwen3-tts-flash 이름으로 따로 저장. Qwen을 고르면 Qwen이 먼저, 못 받은 줄은 Gemini(키가 있으면)가 받음.
     $ttsDir = $dir . '/tts';
+    $qwenOn = $qconf && !empty($qconf['on']);
+    $gemTts = $conf ? (($conf['tts'] ?? '') ?: ($conf['ttsModels'][0] ?? '')) : ''; // Qwen 보조로 쓸 Gemini 음성 모델
+    if (!$qwenOn && ($conf['tts'] ?? '') === '') $gemTts = '';
+    $engine = $qwenOn ? 'qwen' : ($gemTts !== '' ? 'gemini' : '');
+    $qdv = $qconf['voice'] ?? 'Cherry';
     $dv = $conf['voice'] ?? 'Kore';
-    $ttsBase = function ($l, $m) use ($ttsDir, $dv) { [$v, $t] = aiLineVoice($l, $dv); return $ttsDir . '/l_' . sha1($m . '|' . $v . '|' . $t); };
-    $ttsFile = function ($l) use ($conf, $ttsBase) {
-        foreach (array_unique(array_merge([$conf['tts']], (array) ($conf['ttsModels'] ?? []))) as $m) {
+    $ttsBase = function ($l, $m) use ($ttsDir, $qdv, $dv) {
+        if ($m === QWEN_TTS) { [$v, $t] = aiLineVoice($l, $qdv); $v = qwenVoice($v); } else [$v, $t] = aiLineVoice($l, $dv);
+        return $ttsDir . '/l_' . sha1($m . '|' . $v . '|' . $t);
+    };
+    $ttsFile = function ($l) use ($conf, $qwenOn, $gemTts, $ttsBase) {
+        $gem = $gemTts !== '' ? array_unique(array_merge([$gemTts], (array) ($conf['ttsModels'] ?? []))) : [];
+        foreach ($qwenOn ? array_merge([QWEN_TTS], $gem) : $gem as $m) {
             $b = $ttsBase($l, $m);
             foreach (['mp3', 'wav'] as $x) { clearstatcache(true, "$b.$x"); if (is_file("$b.$x")) return "$b.$x"; }
         }
         return '';
     };
     $ttsLines = function ($v) { return array_values(array_filter(array_map(function ($l) { return is_string($l) ? trim($l) : ''; }, (array) $v), 'strlen')); };
-    if (in_array($what, ['tts', 'tts-save', 'tts-clear', 'tts-wavs'], true) && (!$conf || ($conf['tts'] ?? '') === '')) failRequest(409, 'TTS not configured');
+    if (in_array($what, ['tts', 'tts-save', 'tts-clear', 'tts-wavs'], true) && $engine === '') failRequest(409, 'TTS not configured');
     if ($what === 'tts-clear') {
         // {lines}: 그 줄 소리만 · 없으면 모두
         $n = 0;
@@ -532,78 +682,6 @@ if (isset($_GET['ai'])) {
             register_shutdown_function(function () use ($busyFile) { @unlink($busyFile); });
             ignore_user_abort(true);
             @set_time_limit(900);
-            // 여러 줄을 한 요청으로 (음성 모델은 하루 요청 수가 적음). 잘라지지 않은 줄은 one.json에 적어 다음부터 하나씩.
-            $oneFile = $ttsDir . '/one.json';
-            $one = (array) (json_decode((string) @file_get_contents($oneFile), true) ?: []);
-            $chunk = [];
-            $size = 0;
-            $cv = aiLineVoice($need[0], $dv)[0];
-            foreach ($need as $l) {
-                if (aiLineVoice($l, $dv)[0] !== $cv) continue;
-                if ($chunk && ($size + $len($l) > 500 || isset($one[sha1($l)]))) break;
-                $chunk[] = $l;
-                $size += $len($l) + 1;
-                if (isset($one[sha1($l)])) break;
-            }
-            $text = implode("\n", array_map(function ($l) use ($dv) { return aiLineVoice($l, $dv)[1]; }, $chunk));
-            // 듣기 대화의 「男：」 같은 표시는 읽지 않음
-            $text = trim(preg_replace('/\s*(?<![\p{Han}A-Za-z])(?:男[一二12]?|女[一二12]?|问|答|旁白|[AB甲乙])\s*[:：]\s*/u', "\n", $text));
-            // 읽기 지시 + 학습지 병음(성조 참고). 지시문은 소리로 읽지 않게 하고, 글자 수 계산(잘라 나누기)에도 넣지 않음
-            $hint = [];
-            foreach ((array) ($body->py ?? []) as $h) {
-                $hz = trim((string) ($h[0] ?? '')); $py = trim((string) ($h[1] ?? ''));
-                if ($hz !== '' && $py !== '' && mb_strlen($hz) <= 12 && mb_strlen($py) <= 60 && mb_strpos($text, $hz) !== false) $hint[] = "$hz = $py";
-                if (count($hint) >= 40) break;
-            }
-            $say = "Read aloud in standard Mandarin at a natural, normal pace with accurate tones"
-                . ($hint ? " (pronunciation: " . implode('; ', $hint) . ")" : '') . ":\n" . $text;
-            // 지시문을 소리로 말해 버리면(영어 설명 등) 글자 수보다 훨씬 김 → 지시문 없이 한 번 더
-            $maxSec = 0.45 * preg_match_all('/[\p{Han}0-9A-Za-z]/u', $text) + 0.8 * substr_count($text, "\n") + 2.5;
-            $plain = false;
-            $aiLimit('tts-usage.json', 3000, 300);
-            $t0 = microtime(true);
-            ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
-            register_shutdown_function(function () use ($dir, $t0) {
-                $e = error_get_last();
-                if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true))
-                    ttsLog($dir, ['s' => 'fatal', 'sec' => round(microtime(true) - $t0), 'm' => substr($e['message'], 0, 160)]);
-            });
-            // 하루 한도(429 PerDay)에 걸린 모델은 1시간 건너뛰고 다음 음성 모델로 (고른 모델 → lite → flash → Pro는 마지막).
-            //  1분 한도면 쉬지 않고 바로 다음 모델로 (그 모델은 1분만 건너뜀). 소리는 고른 모델 이름으로 저장.
-            $outFile = $dir . '/tts-429.json';
-            $out = (array) (json_decode((string) @file_get_contents($outFile), true) ?: []);
-            $all = (array) ($conf['ttsModels'] ?? []);
-            $models = array_values(array_unique(array_merge([$conf['tts']], aiAuto(array_diff($all, [$conf['tts']])))));
-            $try = array_values(array_filter($models, function ($m) use ($out) { return ($out[$m] ?? 0) < time() - 3600; })) ?: [$conf['tts']];
-            $pcm = null;
-            $fail = null;
-            for ($k = 0; $k < count($try) && $k < 6; $k++) {
-                $m = $try[$k];
-                $busy();
-                [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($m) . ':generateContent', $conf['key'], [
-                    'contents' => [['role' => 'user', 'parts' => [['text' => $say]]]],
-                    'generationConfig' => ['responseModalities' => ['AUDIO'], 'speechConfig' => ['voiceConfig' => ['prebuiltVoiceConfig' => ['voiceName' => $cv]]]],
-                ], 300);
-                ttsLog($dir, ['s' => 'done', 'g' => $st, 'm' => $m, 'sec' => round(microtime(true) - $t0, 1)]);
-                $part = null;
-                foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (isset($p['inlineData']['data'])) { $part = $p['inlineData']; break; }
-                if ($st === 200 && $part) {
-                    $raw = base64_decode($part['data']);
-                    $mime = (string) ($part['mimeType'] ?? '');
-                    [$pcm, $rate] = stripos($mime, 'wav') !== false ? wavPcm($raw) : [$raw, preg_match('/rate=(\d+)/', $mime, $mm) ? (int) $mm[1] : 24000];
-                    if (strlen($pcm) / 2 / max(1, $rate) > $maxSec && !$plain) {
-                        ttsLog($dir, ['s' => 'long', 'sec' => round(strlen($pcm) / 2 / max(1, $rate), 1), 'max' => round($maxSec, 1)]);
-                        $plain = true; $say = $text; $pcm = null; $k--; continue;
-                    }
-                    break;
-                }
-                $fail = ['error' => 'Gemini error', 'gemini' => $st === 200 ? 500 : $st, 'detail' => substr(is_array($res) ? (string) ($res['error']['message'] ?? '') : '', 0, 300)];
-                if ($st !== 429) break;
-                $day = preg_match('/per_?day|PerDay|daily/i', json_encode($res['error'] ?? ''));
-                $out[$m] = $day ? time() : time() - 3600 + 60;
-                @file_put_contents($outFile, json_encode($out));
-            }
-            if ($pcm === null) { echo json_encode(($fail ?: ['error' => 'Gemini error', 'gemini' => 0]) + ['aiFail' => 1], JSON_UNESCAPED_UNICODE); exit; }
             $diskFail = false;
             $put = function ($path, $wav) use ($ttsDir, &$diskFail) {
                 $tmp = @tempnam($ttsDir, '.tts-');
@@ -611,12 +689,112 @@ if (isset($_GET['ai'])) {
                 if ($tmp !== false) @unlink($tmp);
                 $diskFail = true;
             };
-            $parts = count($chunk) === 1 ? [$pcm] : pcmLines($pcm, $rate, $chunk);
-            if ($parts) foreach ($parts as $j => $seg) $put($ttsBase($chunk[$j], $conf['tts']) . '.wav', pcmWav($seg, $rate));
-            else {
-                foreach ($chunk as $l) $one[sha1($l)] = 1;
-                @file_put_contents($oneFile, json_encode($one));
-                ttsLog($dir, ['s' => 'split', 'n' => count($chunk)]);
+            // Qwen 보조: Qwen이 못 읽은 줄(qwen-skip.json, 하루)과, 키·한도·연결 문제로 Qwen이 쉬는 동안(qwen-out.json, 10분)은 Gemini로
+            $skipFile = $ttsDir . '/qwen-skip.json';
+            $skip = (array) (json_decode((string) @file_get_contents($skipFile), true) ?: []);
+            $qwenRest = (int) @file_get_contents($ttsDir . '/qwen-out.json') > time();
+            $toGem = $engine === 'qwen' && $gemTts !== ''
+                ? array_values(array_filter($need, function ($l) use ($skip, $qwenRest) { return $qwenRest || ($skip[sha1($l)] ?? 0) > time() - 86400; })) : [];
+            if ($engine === 'qwen' && count($toGem) < count($need)) {
+                // Qwen: 줄마다 따로 읽힘 (잘라 나눌 일이 없음). 한 번에 8줄까지, 4개씩 함께
+                $chunk = array_slice(array_values(array_diff($need, $toGem)), 0, 8);
+                $aiLimit('tts-usage.json', 3000, 300);
+                $t0 = microtime(true);
+                ttsLog($dir, ['s' => 'start', 'e' => 'Qwen', 'v' => $qdv, 'n' => array_sum(array_map($len, $chunk)), 'lim' => $phpLimit0]);
+                $got = qwenSynth($qwenBase, $qconf['key'], array_map(function ($l) use ($qdv) { [$v, $t] = aiLineVoice($l, $qdv); return [ttsPlain($t) ?: '。', qwenVoice($v)]; }, $chunk));
+                $fail = null;
+                foreach ($chunk as $j => $l) {
+                    if (isset($got[$j]['fail'])) { $fail = $fail ?: $got[$j]['fail']; $skip[sha1($l)] = time(); }
+                    else $put($ttsBase($l, QWEN_TTS) . '.wav', $got[$j]['wav']);
+                }
+                ttsLog($dir, ['s' => 'done', 'e' => 'Qwen', 'g' => $fail ? $fail['qwen'] : 200, 'm' => QWEN_TTS, 'sec' => round(microtime(true) - $t0, 1)]);
+                if ($fail && !$diskFail) {
+                    if ($gemTts === '') { echo json_encode($fail + ['aiFail' => 1], JSON_UNESCAPED_UNICODE); exit; }
+                    // Gemini가 있으면 알리지 않고 다음 요청에서 그 줄을 Gemini로
+                    if (in_array($fail['qwen'], [0, 401, 403, 429], true)) @file_put_contents($ttsDir . '/qwen-out.json', (string) (time() + 600));
+                    else @file_put_contents($skipFile, json_encode(array_filter($skip, function ($t) { return $t > time() - 86400; })));
+                    ttsLog($dir, ['s' => 'fallback', 'n' => count($chunk)]);
+                }
+            } else {
+                if ($toGem) $need = $toGem;
+                // 여러 줄을 한 요청으로 (음성 모델은 하루 요청 수가 적음). 잘라지지 않은 줄은 one.json에 적어 다음부터 하나씩.
+                $oneFile = $ttsDir . '/one.json';
+                $one = (array) (json_decode((string) @file_get_contents($oneFile), true) ?: []);
+                $chunk = [];
+                $size = 0;
+                $cv = aiLineVoice($need[0], $dv)[0];
+                foreach ($need as $l) {
+                    if (aiLineVoice($l, $dv)[0] !== $cv) continue;
+                    if ($chunk && ($size + $len($l) > 500 || isset($one[sha1($l)]))) break;
+                    $chunk[] = $l;
+                    $size += $len($l) + 1;
+                    if (isset($one[sha1($l)])) break;
+                }
+                $text = implode("\n", array_map(function ($l) use ($dv) { return aiLineVoice($l, $dv)[1]; }, $chunk));
+                $text = ttsPlain($text);
+                // 읽기 지시 + 학습지 병음(성조 참고). 지시문은 소리로 읽지 않게 하고, 글자 수 계산(잘라 나누기)에도 넣지 않음
+                $hint = [];
+                foreach ((array) ($body->py ?? []) as $h) {
+                    $hz = trim((string) ($h[0] ?? '')); $py = trim((string) ($h[1] ?? ''));
+                    if ($hz !== '' && $py !== '' && mb_strlen($hz) <= 12 && mb_strlen($py) <= 60 && mb_strpos($text, $hz) !== false) $hint[] = "$hz = $py";
+                    if (count($hint) >= 40) break;
+                }
+                $say = "Read aloud in standard Mandarin at a natural, normal pace with accurate tones"
+                    . ($hint ? " (pronunciation: " . implode('; ', $hint) . ")" : '') . ":\n" . $text;
+                // 지시문을 소리로 말해 버리면(영어 설명 등) 글자 수보다 훨씬 김 → 지시문 없이 한 번 더
+                $maxSec = 0.45 * preg_match_all('/[\p{Han}0-9A-Za-z]/u', $text) + 0.8 * substr_count($text, "\n") + 2.5;
+                $plain = false;
+                $aiLimit('tts-usage.json', 3000, 300);
+                $t0 = microtime(true);
+                ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
+                register_shutdown_function(function () use ($dir, $t0) {
+                    $e = error_get_last();
+                    if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true))
+                        ttsLog($dir, ['s' => 'fatal', 'sec' => round(microtime(true) - $t0), 'm' => substr($e['message'], 0, 160)]);
+                });
+                // 하루 한도(429 PerDay)에 걸린 모델은 1시간 건너뛰고 다음 음성 모델로 (고른 모델 → lite → flash → Pro는 마지막).
+                //  1분 한도면 쉬지 않고 바로 다음 모델로 (그 모델은 1분만 건너뜀). 소리는 고른 모델 이름으로 저장.
+                $outFile = $dir . '/tts-429.json';
+                $out = (array) (json_decode((string) @file_get_contents($outFile), true) ?: []);
+                $all = (array) ($conf['ttsModels'] ?? []);
+                $models = array_values(array_unique(array_merge([$gemTts], aiAuto(array_diff($all, [$gemTts])))));
+                $try = array_values(array_filter($models, function ($m) use ($out) { return ($out[$m] ?? 0) < time() - 3600; })) ?: [$gemTts];
+                $pcm = null;
+                $fail = null;
+                for ($k = 0; $k < count($try) && $k < 6; $k++) {
+                    $m = $try[$k];
+                    $busy();
+                    [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($m) . ':generateContent', $conf['key'], [
+                        'contents' => [['role' => 'user', 'parts' => [['text' => $say]]]],
+                        'generationConfig' => ['responseModalities' => ['AUDIO'], 'speechConfig' => ['voiceConfig' => ['prebuiltVoiceConfig' => ['voiceName' => $cv]]]],
+                    ], 300);
+                    ttsLog($dir, ['s' => 'done', 'g' => $st, 'm' => $m, 'sec' => round(microtime(true) - $t0, 1)]);
+                    $part = null;
+                    foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (isset($p['inlineData']['data'])) { $part = $p['inlineData']; break; }
+                    if ($st === 200 && $part) {
+                        $raw = base64_decode($part['data']);
+                        $mime = (string) ($part['mimeType'] ?? '');
+                        [$pcm, $rate] = stripos($mime, 'wav') !== false ? wavPcm($raw) : [$raw, preg_match('/rate=(\d+)/', $mime, $mm) ? (int) $mm[1] : 24000];
+                        if (strlen($pcm) / 2 / max(1, $rate) > $maxSec && !$plain) {
+                            ttsLog($dir, ['s' => 'long', 'sec' => round(strlen($pcm) / 2 / max(1, $rate), 1), 'max' => round($maxSec, 1)]);
+                            $plain = true; $say = $text; $pcm = null; $k--; continue;
+                        }
+                        break;
+                    }
+                    $fail = ['error' => 'Gemini error', 'gemini' => $st === 200 ? 500 : $st, 'detail' => substr(is_array($res) ? (string) ($res['error']['message'] ?? '') : '', 0, 300)];
+                    if ($st !== 429) break;
+                    $day = preg_match('/per_?day|PerDay|daily/i', json_encode($res['error'] ?? ''));
+                    $out[$m] = $day ? time() : time() - 3600 + 60;
+                    @file_put_contents($outFile, json_encode($out));
+                }
+                if ($pcm === null) { echo json_encode(($fail ?: ['error' => 'Gemini error', 'gemini' => 0]) + ['aiFail' => 1], JSON_UNESCAPED_UNICODE); exit; }
+                $parts = count($chunk) === 1 ? [$pcm] : pcmLines($pcm, $rate, $chunk);
+                if ($parts) foreach ($parts as $j => $seg) $put($ttsBase($chunk[$j], $gemTts) . '.wav', pcmWav($seg, $rate));
+                else {
+                    foreach ($chunk as $l) $one[sha1($l)] = 1;
+                    @file_put_contents($oneFile, json_encode($one));
+                    ttsLog($dir, ['s' => 'split', 'n' => count($chunk)]);
+                }
             }
             if ($diskFail) { echo json_encode(['aiFail' => 1, 'error' => 'Disk full']); exit; }
             $left = count($missing());

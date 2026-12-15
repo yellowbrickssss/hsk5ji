@@ -103,7 +103,7 @@ let diskAsked = false;
 function diskFullAsk() {
   if (diskAsked) return true;
   diskAsked = true;
-  if (confirm('서버 저장 공간이 부족해 음성을 저장하지 못했습니다.\n\n받아 둔 Gemini 음성을 모두 지울까요?\n(지운 음성은 다시 누르면 새로 받습니다)'))
+  if (confirm('서버 저장 공간이 부족해 음성을 저장하지 못했습니다.\n\n받아 둔 AI 음성을 모두 지울까요?\n(지운 음성은 다시 누르면 새로 받습니다)'))
     aiFetch('tts-clear', {}, 60000).then((r) => alert(`받아 둔 음성 ${r.removed}개를 지웠습니다.`)).catch(() => {});
   return true;
 }
@@ -125,15 +125,16 @@ async function ttsLogText() {
     const { log } = await aiFetch('log');
     const rows = (log || []).slice(-2).map((e) => {
       const hm = new Date(e.t * 1000).toTimeString().slice(0, 8);
-      if (e.s === 'start') return `${hm} Gemini 요청 시작 (${e.v} · ${e.n}자 · 호스팅 PHP 시간 제한 ${e.lim ? e.lim + '초' : '없음'})`;
-      if (e.s === 'done') return `${hm} Gemini 답 ${e.g || '연결 실패'}${e.m ? ` · ${e.m}` : ''} · ${e.sec}초 걸림`;
+      if (e.s === 'start') return `${hm} ${e.e || 'Gemini'} 요청 시작 (${e.v} · ${e.n}자 · 호스팅 PHP 시간 제한 ${e.lim ? e.lim + '초' : '없음'})`;
+      if (e.s === 'done') return `${hm} ${e.e || 'Gemini'} 답 ${e.g || '연결 실패'}${e.m ? ` · ${e.m}` : ''} · ${e.sec}초 걸림`;
+      if (e.s === 'fallback') return `${hm} Qwen이 못 받은 ${e.n}줄은 Gemini로`;
       if (e.s === 'split') return `${hm} 줄 나누기가 글자 수와 맞지 않아 ${e.n}줄은 하나씩 다시 받음`;
       if (e.s === 'fatal') return `${hm} PHP 멈춤 (${e.sec}초 뒤): ${e.m}`;
       return '';
     }).filter(Boolean);
     if (!rows.length) return '';
     const last = log[log.length - 1];
-    const hint = last.s === 'start' ? '\n→ Gemini 답을 기다리다 끝나지 못함 (호스팅이 PHP를 멈춘 것으로 보임)' : '';
+    const hint = last.s === 'start' ? `\n→ ${last.e || 'Gemini'} 답을 기다리다 끝나지 못함 (호스팅이 PHP를 멈춘 것으로 보임)` : '';
     return `\n\n서버 기록:\n${rows.join('\n')}${hint}`;
   } catch (e) { return ''; }
 }
@@ -141,13 +142,14 @@ async function ttsLogText() {
 function aiErrorText(err) {
   if (err.status === 401) return authErrorText();
   const [msg, cause] = aiErrorCause(err);
-  const detail = err.data?.detail ? `\nGemini 메시지: ${String(err.data.detail).slice(0, 200)}` : '';
+  const detail = err.data?.detail ? `\n${err.data.qwen !== undefined ? 'Qwen' : 'Gemini'} 메시지: ${String(err.data.detail).slice(0, 200)}` : '';
   return `${msg}\n\n원인: ${cause}${detail}`;
 }
 function aiErrorCause(err) {
   const st = err.status, d = err.data || null, g = d?.gemini, e = d?.error || '';
   if (st === 'timeout') return ['AI 응답이 오지 않았습니다.', '기다리는 시간 안에 서버 답이 없음 (잠시 뒤 다시)'];
   if (!st) return ['서버에 연결하지 못했습니다.', `이 기기의 인터넷 연결이 끊김${err.message ? ` (${String(err.message).slice(0, 80)})` : ''}`];
+  if (d?.qwen !== undefined) return qwenErrorCause(d.qwen, e === 'Key check failed');
   if (e === 'Key check failed') return g ? ['Gemini가 이 키를 받지 않았습니다.', `Gemini ${g} · 키가 틀렸거나 쓸 수 없는 키 (AI Studio에서 키를 다시 복사)`]
     : ['키를 확인하지 못했습니다.', '서버가 Gemini에 연결하지 못함 (잠시 뒤 다시)'];
   if (g !== undefined) {
@@ -159,7 +161,7 @@ function aiErrorCause(err) {
     if (g === 0) return ['서버가 Gemini에 연결하지 못했습니다.', '서버 → Gemini 연결 실패 또는 3분 넘게 답 없음'];
     return ['Gemini가 답을 주지 못했습니다.', `Gemini ${g} · Google 쪽 오류 (잠시 뒤 다시)`];
   }
-  if (st === 409 && e === 'TTS not configured') return ['Gemini 음성이 꺼져 있습니다.', '설정 → AI 도우미 → 읽어 주기가 「기기 음성」'];
+  if (st === 409 && e === 'TTS not configured') return ['AI 음성이 꺼져 있습니다.', '설정 → 읽어 주기가 「기기 음성」'];
   if (e === 'Disk full') return ['서버 저장 공간이 부족합니다.', '호스팅 용량이 거의 다 차서 음성 파일을 저장하지 못함 (설정 → 음성 지우기)'];
   if (st === 409) return ['AI 도우미가 꺼져 있습니다.', '설정 → AI 도우미에 API 키가 없음'];
   if (st === 429 && e === 'Daily limit') return ['오늘 쓸 수 있는 횟수를 다 썼습니다.', '이 사이트의 하루 제한 (글 1000번 · 음성 3000번, 한국 시간 자정에 풀림)'];
@@ -168,6 +170,15 @@ function aiErrorCause(err) {
   if (!d && [502, 503, 504].includes(st)) return ['호스팅이 연결을 끊었습니다.', `호스팅 ${st} · 답이 오래 걸려 호스팅이 먼저 끊음 (Gemini 한도와는 무관, 잠시 뒤 다시)`];
   if (!d && st === 500) return ['서버 PHP에서 오류가 났습니다.', '호스팅 500 · PHP 실행 오류 (메모리·시간 제한 등)'];
   return ['AI 답을 받지 못했습니다.', `서버 ${st}${e ? ` · ${e}` : ''}`];
+}
+// Qwen(DashScope) 오류. 코드·메시지는 aiErrorText가 「Qwen 메시지」로 덧붙임
+function qwenErrorCause(q, keyCheck) {
+  if (q === 401 || q === 403) return ['Qwen이 이 키를 받지 않았습니다.', `Qwen ${q} · 키가 틀렸거나 싱가포르 리전 키가 아님 (Model Studio에서 키를 다시 복사)`];
+  if (keyCheck && q) return ['Qwen이 이 키로 읽지 못했습니다.', `Qwen ${q} · 키는 맞아도 쓸 수 없는 상태 (아래 Qwen 메시지 참고)`];
+  if (q === 429) return ['Qwen 사용 한도에 걸렸습니다.', 'Qwen 429 · 1분 요청 수나 무료 사용량을 넘음 (잠시 뒤 다시)'];
+  if (q === 400) return ['Qwen이 요청을 거절했습니다.', 'Qwen 400 · 받을 수 없는 요청이거나 잔액·권한 문제 (아래 Qwen 메시지 참고)'];
+  if (q === 0) return ['서버가 Qwen에 연결하지 못했습니다.', '서버 → Alibaba Cloud 연결 실패 또는 1분 넘게 답 없음'];
+  return ['Qwen이 답을 주지 못했습니다.', `Qwen ${q} · Alibaba Cloud 쪽 오류 (잠시 뒤 다시)`];
 }
 // 설정 창 한 줄용
 const aiErrorLine = (err) => { if (err.status === 401) return authErrorText(); const [m, c] = aiErrorCause(err); return `${m} 원인: ${c}`; };
@@ -317,9 +328,10 @@ function aiReadBox(R, base) {
     ${phr ? `<div class="ai-row"><span class="lbl">덩어리 표현</span><ul class="ai-better">${phr}</ul></div>` : ''}
   </details>`;
 }
-// Gemini 읽어 주기 (설정에서 켰을 때). 소리는 줄마다 서버에 저장 (막 받은 wav는 이 기기에서 32kbps mp3로 바꿔 다시 올림).
+// AI 읽어 주기 (설정에서 Gemini 또는 Qwen을 골랐을 때). 소리는 줄마다 서버에 저장 (막 받은 wav는 이 기기에서 32kbps mp3로 바꿔 다시 올림).
 // 실패하면 기기 음성으로 읽고 한 번만 알림. 재생기는 Web Audio 하나(wa): 하나를 누르면 앞의 것이 멈춤.
-const ttsOn = () => aiOn() && !!aiInfo.tts;
+const ttsOn = () => web && !SHARE && !!aiInfo?.tts; // Qwen만 켜도 됨 (Gemini 키와 따로)
+const ttsName = () => (aiInfo?.tts === 'qwen' ? 'Qwen' : 'Gemini');
 const wa = { ctx: null, src: null, buf: null, key: '', at: 0, off: 0, playing: false };
 const waCtx = () => (wa.ctx = wa.ctx || new (window.AudioContext || window.webkitAudioContext)());
 function waStop() {
@@ -398,7 +410,7 @@ async function wavSweep() {
 }
 const lineBufs = new Map(); // 줄 → AudioBuffer (최근 400개)
 // 줄들의 소리 → AudioBuffer. 서버에 없는 줄은 묶음씩 받게 하고(202) 남은 수를 onMore로 알림.
-const ttsWaitText = (n) => typeof n === 'number' ? `받는 중… ${n}개 남음` : 'Gemini가 만드는 중…';
+const ttsWaitText = (n) => typeof n === 'number' ? `받는 중… ${n}개 남음` : `${ttsName()}가 만드는 중…`;
 // 학습지 단어의 병음을 성조 참고로 함께 보냄 (그 줄에 나오는 단어만)
 function ttsPinyin(lines) {
   const all = lines.join('\n'), seen = new Set();
@@ -507,6 +519,18 @@ function joinBufs(bufs) {
   return out;
 }
 let gTtsWarned = false;
+// 음성을 받지 못함 → 기기 음성으로 읽는다고 알림 (원인 + 서버 기록). Once: 한 번 알린 뒤로는 조용히
+// Gemini 음성 한도(429)면 Qwen 함께 쓰기를 권함
+const QWEN_TIP = '\n\n음성 한도에 자주 걸리면 설정 → 읽어 주기에서 Qwen3-TTS를 함께 쓰세요. Qwen이 먼저 읽고, 안 되는 줄만 Gemini가 읽습니다.';
+async function ttsFailAlert(err, what = '') {
+  const tip = err.data?.gemini === 429 && aiInfo?.tts !== 'qwen' ? QWEN_TIP : '';
+  aiAlert(err, `${ttsName()} 음성을 받지 못해 기기 음성으로 ${what}읽습니다.\n\n${aiErrorText(err)}${tip}${await ttsLogText()}`);
+}
+function ttsFailOnce(err) {
+  if (gTtsWarned) return;
+  gTtsWarned = true;
+  ttsFailAlert(err);
+}
 // 글 하나 (▶ 지문 듣기)
 async function geminiSpeak(text, rate, gen) {
   waStop();
@@ -514,7 +538,7 @@ async function geminiSpeak(text, rate, gen) {
   const t0 = Date.now();
   try { bufs = await fetchLines([text]); } catch (err) {
     if (err.status === 401) { authLost(); return true; }
-    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    ttsFailOnce(err);
     return false;
   }
   if (gen !== speakGen) return true; // 그사이 다른 ▶를 누름
@@ -533,7 +557,7 @@ async function aiGroupSay(dataPath, arg) {
   const t0 = Date.now();
   try { await fetchLines(lines.includes(text) ? lines : [text]); } catch (err) {
     if (err.status === 401) { authLost(); return; }
-    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    ttsFailOnce(err);
     if (gen === speakGen) speak(text, false, 0.9, true);
     return;
   }
@@ -542,7 +566,7 @@ async function aiGroupSay(dataPath, arg) {
   waPlay(lineBufs.get(text), 'say', 0);
 }
 // 3초 넘게 걸렸으면 갑자기 소리 나지 않게 알린 뒤 읽음
-const ttsReadyAlert = (t0) => { if (Date.now() - t0 > 3000) alert('Gemini 음성이 준비됐습니다.\n확인을 누르면 읽습니다.'); };
+const ttsReadyAlert = (t0) => { if (Date.now() - t0 > 3000) alert(`${ttsName()} 음성이 준비됐습니다.\n확인을 누르면 읽습니다.`); };
 // 단어 전체 듣기: 단어마다 「단어。예문。」 한 줄, 원래 순서로
 let ttsAllLoading = '';
 function wordLine(w) {
@@ -643,7 +667,7 @@ async function quoteSay() {
   let buf;
   try { [buf] = await fetchLines([line]); } catch (err) {
     if (err.status === 401) { authLost(); return; }
-    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    ttsFailOnce(err);
     if (gen === speakGen) speak(line, false, 0.9, true);
     return;
   }
@@ -674,7 +698,7 @@ async function listenSay(q) {
   let bufs;
   try { bufs = await fetchLines(lines); } catch (err) {
     if (err.status === 401) { authLost(); return; }
-    if (!gTtsWarned) { gTtsWarned = true; aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`); }
+    ttsFailOnce(err);
     if (gen === speakGen) speak(q.script, false, 0.9, true);
     return;
   }
@@ -959,7 +983,7 @@ async function genAudio(play = false) {
     gen.audio = 'fail';
     genPaintSay();
     if (err.status === 401) authLost();
-    else if (play) aiAlert(err, `Gemini 음성을 받지 못해 기기 음성으로 읽습니다.\n\n${aiErrorText(err)}${await ttsLogText()}`);
+    else if (play) ttsFailAlert(err);
     if (play) speak(it.script, false, 0.9, true);
   }
 }
@@ -1365,31 +1389,77 @@ function aiSettings() {
       ${models ? `<select class="f" id="aiModel" aria-label="모델">${models}</select>` : ''}
       <button type="submit" class="mini">저장</button>
       ${i.set ? '<button type="button" class="mini ghost" data-action="ai-remove">키 지우기</button>' : ''}</form>
-    ${i.set && (i.ttsModels || []).length ? `<div class="ai-form ai-tts"><span class="lbl">읽어 주기</span>
-      <select class="f" data-ai="tts" aria-label="읽어 주기"><option value="">기기 음성</option>${i.ttsModels.map((m) => `<option value="${esc(m)}"${m === i.tts ? ' selected' : ''}>Gemini ${esc(short(m))}</option>`).join('')}</select>
-</div>` : ''}
     <p class="set-ver" id="aiMsg">키는 서버에만 저장됩니다. 무료 키로 보낸 글은 Google이 제품 개선에 쓸 수 있습니다.</p></section>`;
 }
-// 설정 「서버 파일 정리」 칸의 AI 음성 줄 (Gemini 읽어 주기를 켰을 때만)
+// 설정 「읽어 주기」 칸: 엔진 고르기 (기기 음성 · Gemini 음성 모델 · Qwen3-TTS) + DashScope 키
+function ttsSettings() {
+  if (!web) return '';
+  const i = aiInfo || {}, q = i.qwen || {};
+  const gem = i.set ? (i.ttsModels || []).map((m) => `<option value="${esc(m)}"${m === i.tts ? ' selected' : ''}>Gemini ${esc(m.replace(/^gemini-|-preview|-tts/g, ''))}</option>`).join('') : '';
+  const engines = `<option value="">기기 음성</option>${gem}${q.set ? `<option value="qwen"${i.tts === 'qwen' ? ' selected' : ''}>Qwen3-TTS${gem ? ' (보조 Gemini)' : ''}</option>` : ''}`;
+  const voices = i.tts === 'qwen' ? `<select class="f" data-qwen="voice" aria-label="Qwen 목소리">${(q.voices || []).map((v) => `<option${v === q.voice ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select>` : '';
+  return `<section><h4>읽어 주기</h4>
+    ${gem || q.set ? `<div class="ai-form ai-tts"><select class="f" data-ai="tts" aria-label="읽어 주기">${engines}</select>${voices}</div>` : ''}
+    <form class="rekey ai-form" id="qwenForm" action="#" autocomplete="off">
+      <input class="f" type="password" id="qwenKey" autocomplete="off" placeholder="${q.set ? '새 DashScope 키 (바꿀 때만)' : 'DashScope API 키 (Qwen3-TTS)'}">
+      <button type="submit" class="mini">저장</button>
+      ${q.set ? '<button type="button" class="mini ghost" data-action="qwen-remove">키 지우기</button>' : ''}</form>
+    <p class="set-ver" id="ttsMsg">${q.set ? `Qwen 키 저장됨 (…${esc(q.hint)})` : 'Qwen3-TTS: Alibaba Cloud Model Studio(싱가포르) API 키'} · 키는 서버에만 저장됩니다.</p></section>`;
+}
+// 설정 「서버 파일 정리」 칸의 AI 음성 줄 (AI 읽어 주기를 켰을 때만)
 function aiFilesRow() {
   if (!aiInfo?.tts) return '';
   return `<div class="set-line"><span class="lbl">AI 음성</span>
     <button type="button" class="mini" data-action="tts-clear" data-arg="lesson">이 학습지</button><button type="button" class="mini" data-action="tts-clear">모두</button></div>`;
 }
+// 엔진·목소리를 바꾸면 이 기기에 들고 있던 소리를 버림 (서버 파일은 엔진별로 따로 있음)
+function ttsReset() {
+  gTtsWarned = false;
+  lineBufs.clear();
+  waStop();
+  wa.buf = null;
+  wa.key = '';
+}
+// 읽어 주기 엔진·Qwen 목소리 고르기. Qwen → ?ai=qwen, Gemini·기기 음성 → Gemini 키가 있으면 ?ai=config (서버가 Qwen을 끔), 없으면 Qwen만 끔
+function ttsPick(el) {
+  const v = el.value;
+  if (el.dataset.qwen) return aiFetch('qwen', { voice: v }, 30000);
+  if (v === 'qwen') return aiFetch('qwen', { on: 1 }, 30000);
+  return aiInfo?.set ? aiFetch('config', { tts: v }, 30000) : aiFetch('qwen', { on: 0 }, 30000);
+}
 document.addEventListener('change', async (e) => {
-  const k = e.target.dataset?.ai;
-  if (!k) return;
-  const msg = $('#aiMsg');
+  if (!e.target.dataset?.ai && !e.target.dataset?.qwen) return;
+  const msg = $('#ttsMsg');
   msg.textContent = '저장 중…';
   try {
-    aiInfo = await aiFetch('config', { [k]: e.target.value }, 30000);
+    aiInfo = await ttsPick(e.target);
   } catch (err) {
     msg.textContent = aiErrorLine(err);
     return;
   }
-  gTtsWarned = false;
+  ttsReset();
   renderSettings();
-  $('#aiMsg').textContent = aiInfo.tts ? '읽어 주기: Gemini' : '읽어 주기: 기기 음성';
+  render();
+  $('#ttsMsg').textContent = `읽어 주기: ${aiInfo.tts === 'qwen' ? `Qwen3-TTS · ${aiInfo.qwen.voice}${aiInfo.set ? ' · 안 되면 Gemini' : ''}` : aiInfo.tts ? 'Gemini' : '기기 음성'}`;
+});
+document.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'qwenForm') return;
+  e.preventDefault();
+  const key = $('#qwenKey').value.trim(), msg = $('#ttsMsg');
+  if (!key) { msg.textContent = 'DashScope API 키를 넣어 주십시오.'; $('#qwenKey').focus(); return; }
+  if (!(await ensureAccess(true))) return;
+  msg.textContent = '키 확인 중…';
+  try {
+    aiInfo = await aiFetch('qwen', { key }, 90000); // 서버가 짧은 글 하나를 읽혀 보아 키를 확인
+  } catch (err) {
+    if (err.status === 401) { authLost(); msg.textContent = authErrorText(); return; }
+    msg.textContent = err.status === 400 ? '키 모양이 맞지 않습니다. Model Studio에서 복사한 키를 그대로 붙여 넣어 주십시오.' : aiErrorLine(err);
+    return;
+  }
+  ttsReset();
+  renderSettings();
+  render();
+  $('#ttsMsg').textContent = `저장했습니다 · 읽어 주기: ${aiInfo.tts === 'qwen' ? 'Qwen3-TTS' : aiInfo.tts ? 'Gemini' : '기기 음성'}`;
 });
 document.addEventListener('submit', async (e) => {
   if (e.target.id !== 'aiForm') return;
@@ -1490,12 +1560,16 @@ Object.assign(ACTIONS, {
     const lines = arg === 'lesson' ? [...wordsReadText().lines, ...state.words.flatMap((w) => ['hanzi', 'example'].map((k) => has(w.hanzi) && has(segText(w, k)) ? segText(w, k) + '。' : '')).filter(Boolean), ...state.listening.filter((q) => !q.audio?.id).flatMap(scriptLines),
       ...[...passageBases().map((b) => getPath(state, b)?.passage), state.free?.ai?.data?.zh].map(zhOnly).filter(has), ...aiList(state.free?.ai?.data?.lines).map((l) => aiLine(l.zh)).filter(has)] : null;
     if (lines && !lines.length) { alert('이 학습지에는 지울 음성이 없습니다.'); return; }
-    if (!confirm(`${lines ? '이 학습지의' : '받아 둔'} Gemini 음성을 ${lines ? '' : '모두 '}지울까요?\n다음에 들을 때 새로 받으며, 그만큼 하루 한도를 씁니다.`)) return;
+    if (!confirm(`${lines ? '이 학습지의' : '받아 둔'} AI 음성을 ${lines ? '' : '모두 '}지울까요?\n다음에 들을 때 새로 받으며, 그만큼 하루 한도를 씁니다.`)) return;
     aiFetch('tts-clear', lines ? { lines } : {}).then((r) => {
       if (lines) lines.forEach((l) => lineBufs.delete(l)); else lineBufs.clear();
       waStop(); wa.buf = null; wa.key = '';
       alert(`음성 ${r.removed}개를 지웠습니다.`);
     }).catch((err) => aiAlert(err, aiErrorText(err)));
+  },
+  'qwen-remove': () => {
+    if (!confirm('서버에 저장한 DashScope API 키를 지울까요?')) return;
+    aiFetch('qwen', { remove: true }).then((r) => { aiInfo = r; ttsReset(); renderSettings(); render(); }).catch((err) => alert(`키를 지우지 못했습니다.\n\n${aiErrorLine(err)}`));
   },
   'ai-remove': () => {
     if (!confirm('서버에 저장한 Gemini API 키를 지울까요?')) return;
