@@ -8,7 +8,7 @@ function baseFor(id) {
 }
 function archiveChange(id, add, base = baseFor(id)) {
   if (!archivePending.has(id) && base !== null) archiveBase.set(id, base);
-  if (!add) { archiveBase.delete(id); archivePatches.delete(id); }
+  if (!add) archivePatches.delete(id);
   archivePending.set(id, add);
   if (web) queueMicrotask(() => syncArchive(true));
 }
@@ -559,7 +559,7 @@ async function syncArchive(interactive = false) {
     }
     status('보관함 동기화 중');
     await refreshOpen(); // 올리기 전에: 열어 둔 단어 학습지·보관 기록이 다른 기기에서 바뀌었는지
-    let rounds = 0;
+    let rounds = 0, kept = false;
     do {
       if (++rounds > 8) throw new Error('보관함 버전이 계속 엇갈림');
       await hydrateReviewPatches();
@@ -574,7 +574,7 @@ async function syncArchive(interactive = false) {
           add.push(archiveBase.has(id) ? { ...entry, base: archiveBase.get(id) } : entry); bytes += size;
           sent.set(id, entry.savedAt);
         } else if (!added) {
-          remove.push(id);
+          remove.push({ id, base: archiveBase.get(id) ?? null });
           sent.set(id, 'remove');
         } else if (!archivePatches.has(id)) sent.set(id, null); // 본문을 기다리는 풀이 변경은 다음 차례로
       }
@@ -587,10 +587,18 @@ async function syncArchive(interactive = false) {
         const now = library.find((x) => x.id === id);
         const done = v === 'remove' ? cur === false : v === null ? cur === true : cur === true && now?.savedAt === v;
         if (done) archiveDone(id);
-        else if (v && v !== 'remove' && cur === true) archiveBase.set(id, v);
+        else if (v && v !== 'remove' && cur !== undefined) archiveBase.set(id, v);
       }
       mergeLibrary(data);
-      for (const id of conflicts) resolveConflict(id, (data.entries || []).find((e) => e.id === id));
+      for (const id of conflicts) {
+        const server = (data.entries || []).find((e) => e.id === id);
+        if (sent.get(id) !== 'remove') { resolveConflict(id, server); continue; }
+        if (archivePending.get(id) !== false) continue;
+        archiveDone(id);
+        const entry = server || data.library.find((e) => e.id === id);
+        if (entry) library = [entry, ...library.filter((e) => e.id !== id)];
+        kept = true;
+      }
       if (isVocab()) {
         // 이 기기에서 고친 단어 학습지가 서버에 올라갔으면, 그 버전을 「마지막으로 본 버전」으로
         const m = data.library.find((x) => x.id === reviewSession.id);
@@ -602,7 +610,8 @@ async function syncArchive(interactive = false) {
       }
       persist(); renderShelf();
     } while (archivePending.size);
-    status(`보관함 ${where()} 동기화됨`);
+    status(kept ? '최신본 확인이 필요한 학습지는 지우지 않았습니다.' : `보관함 ${where()} 동기화됨`);
+    if (kept) alert('최신본 확인이 필요한 학습지는 보관함에 남겼습니다. 확인 후 다시 지워 주세요.');
     if (isVocab()) setStatus(syncText = vocabText);
   } catch (err) {
     if (err.status === 401) authLost();

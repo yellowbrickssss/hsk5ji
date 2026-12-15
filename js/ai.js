@@ -367,6 +367,7 @@ async function waPlay(buf, key, from = 0, dur, rate = 1) {
   src.start(0, from, dur);
   Object.assign(wa, { src, buf, key, at: ctx.currentTime - from, off: from, playing: true });
   paintTtsAll();
+  return src;
 }
 function waPause() {
   if (!wa.playing) return;

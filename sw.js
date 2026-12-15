@@ -1,14 +1,18 @@
 'use strict';
 // 홈 화면 앱용 서비스 워커: 인터넷이 없어도 앱이 열리게 화면 파일을 저장해 둡니다.
-// 항상 네트워크를 먼저 시도하므로 새로 배포한 내용이 바로 반영되고, 실패할 때만 저장본을 씁니다.
+// 한 버전의 화면 파일을 모두 받은 뒤 교체하고, 실행할 때는 그 저장본을 바로 씁니다.
 const CACHE_PREFIX = `zh-notepad:${encodeURIComponent(self.registration.scope)}:`;
-const CACHE = CACHE_PREFIX + 'zh-notepad-v160'; // 앱을 고치면 version.js의 APP_VERSION과 함께 올림
+// version.js도 읽어 캐시 이름에 넣음: 배포 때마다 바뀌는 APP_UPDATED 덕분에 아래 번호를 빼먹어도 기기가 새 파일을 받음
+importScripts('./version.js');
+const CACHE = `${CACHE_PREFIX}zh-notepad-v161:${APP_VERSION} ${APP_UPDATED}`; // 앱을 고치면 version.js의 APP_VERSION과 함께 올림
 const SHELL = ['./', './index.html', './home.js', './stats.js', './hsk30.js', './note.html', './version.js', './config.js', './js/words.js', './js/core.js', './js/sync.js', './js/files.js', './js/tts.js', './js/views.js', './js/review.js', './js/ai.js', './js/render.js', './js/settings.js', './js/events.js',
-  './js/start.js', './style.css', './manifest.webmanifest', './icon-192.png', './favicon.ico', './favicon-32.png', './guide.html'];
+  './js/start.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon.ico', './favicon-32.png', './guide.html', './my-site.html', './lame.min.js'];
+const shellUrls = new Set(SHELL.map((u) => new URL(u, self.registration.scope).href));
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']; // 구글 글꼴 · SUIT
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => Promise.allSettled(SHELL.map((u) => c.add(u)))).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) =>
+    new Request(new URL(u, self.registration.scope), { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -33,20 +37,7 @@ self.addEventListener('fetch', (e) => {
     }));
     return;
   }
-  // 동기화 API·공유 링크(/s/코드)는 저장하지 않음
-  if (url.origin !== location.origin || url.pathname.endsWith('.php') || /\/s\/[a-z0-9]{7}\/?$/.test(url.pathname)) return;
-
-  // 스크립트·스타일은 cache: 'no-cache' → 브라우저 HTTP 캐시의 옛 파일 대신 서버에 꼭 확인 (호스팅이 캐시 헤더를 길게 줘도)
-  // (페이지 이동 요청은 옵션을 붙여 새로 만들 수 없어 그대로 보냄)
-  e.respondWith(
-    fetch(req.mode === 'navigate' ? req : new Request(req, { cache: 'no-cache' }))
-      .then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
-        return res;
-      })
-      .catch(async () => {
-        const cache = await caches.open(CACHE);
-        return (await cache.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' && await cache.match('./index.html')) || Response.error();
-      })
-  );
+  url.search = '';
+  if (!shellUrls.has(url.href)) return;
+  e.respondWith(caches.open(CACHE).then(async (c) => (await c.match(url.href)) || fetch(req)));
 });

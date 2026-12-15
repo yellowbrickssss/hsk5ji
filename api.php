@@ -1484,7 +1484,8 @@ if (isset($_GET['archive'])) {
         if (!is_object($e) || !$validId($e->id ?? null) || !is_string($e->title ?? null) || !is_string($e->date ?? null)
             || !is_string($e->savedAt ?? null) || !is_array($e->lesson->words ?? null)) failRequest(400, 'Invalid archive entry');
     }
-    foreach (array_merge($remove, $get) as $id) if (!$validId($id)) failRequest(400, 'Invalid archive id');
+    foreach ($get as $id) if (!$validId($id)) failRequest(400, 'Invalid archive id');
+    foreach ($remove as $r) if (!$validId(is_object($r) ? ($r->id ?? null) : $r)) failRequest(400, 'Invalid archive id');
 
     $adir = $dir . '/archive';
     if (!is_dir($adir) && !@mkdir($adir, 0750)) failRequest(500, 'Cannot create archive directory');
@@ -1540,9 +1541,17 @@ if (isset($_GET['archive'])) {
             if (!writeJson($adir, "$adir/{$e->id}.json", $e)) failRequest(500, 'Cannot save archive entry');
             $byId[$e->id] = archiveMeta($e);
         }
-        foreach ($remove as $id) {
+        foreach ($remove as $r) {
+            $id = is_object($r) ? $r->id : $r;
+            if (!isset($byId[$id])) continue;
+            // 이전 앱에서 보낸 버전 없는 삭제도 최신본을 보호합니다.
+            if (!is_object($r) || !is_string($r->base ?? null) || $r->base !== $byId[$id]->savedAt) {
+                $conflicts[] = $id;
+                $get[] = $id;
+                continue;
+            }
+            if (is_file("$adir/$id.json") && !unlink("$adir/$id.json")) failRequest(500, 'Cannot remove archive entry');
             unset($byId[$id]);
-            @unlink("$adir/$id.json");
         }
         $index = array_values($byId);
         usort($index, function ($a, $b) { return strcmp($b->savedAt, $a->savedAt) ?: strcmp($b->id, $a->id); });
