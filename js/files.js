@@ -50,6 +50,8 @@ document.querySelector('.tb-home')?.addEventListener('click', async (e) => {
 });
 async function saveNow() {
   if (SHARE || saving) return;
+  const owner = session;
+  const current = () => session === owner && !deviceWiped;
   saving = true;
   const label = $('[data-action="save"] span');
   if (label) label.textContent = '저장 중';
@@ -60,29 +62,40 @@ async function saveNow() {
     if (isVocab()) upsertArchive(state, reviewSession.id, reviewSession.title); // 빈 단어 학습지도 보관
     if (isReviewing()) saveReviewResult(true); // 모아 복습은 원래 기록에 반영만 (학습지로 올리지 않음)
     else saveToLibrary(true, true);
-    persist();
+    const localSaved = persist();
     renderShelf();
+    if (!localSaved && !web) {
+      setStatus('기기에 저장하지 못했습니다 · 창을 닫기 전에 파일로 저장하십시오');
+      return;
+    }
     let ok = true;
     if (web) {
       if (canSyncLesson()) {
         clearTimeout(syncTimer);
         await waitIdle(() => busy);
+        if (!current()) return;
         due = 0;
         await syncLesson();
+        if (!current()) return;
         ok = !dirty && !!baseAt;
       }
       // 보관함에 넣으면서 걸어 둔 동기화가 먼저 시작되게 한 박자 쉬고, 그게 끝난 뒤 한 번 더 (남은 것이 있으면 올림)
       await new Promise((r) => setTimeout(r, 0));
       await waitIdle(() => archiveBusy);
+      if (!current()) return;
       await syncArchive(true);
       await waitIdle(() => archiveBusy);
+      if (!current()) return;
       ok = ok && !archivePending.size;
     }
     if (!ok) {
-      alert('서버에 저장하지 못했습니다.\n이 기기 보관함에는 저장됐습니다. 인터넷 연결을 확인하고 다시 눌러 주십시오.');
+      const msg = localSaved ? '서버에 저장하지 못했습니다.\n이 기기 보관함에는 저장됐습니다. 인터넷 연결을 확인하고 다시 눌러 주십시오.' : '기기와 서버에 저장했는지 확인하지 못했습니다. 창을 닫기 전에 파일로 저장하십시오.';
+      setStatus(msg.replace('\n', ' '));
+      alert(msg);
       return;
     }
-    setStatus(web ? `${where()}에 저장했습니다 ${new Date().toTimeString().slice(0, 5)}` : '보관함에 저장했습니다');
+    const serverStatus = `${where()}에 저장했습니다 ${new Date().toTimeString().slice(0, 5)}`;
+    setStatus(web ? serverStatus + (localSaved ? '' : ' · 기기 저장은 확인되지 않았습니다') : '보관함에 저장했습니다');
     done = true;
     if (label) { label.textContent = '저장됨'; setTimeout(() => { label.textContent = '저장'; }, 1200); }
   } finally {
@@ -101,9 +114,14 @@ function setBackupInfo(patch) {
 // 서버 사이트: 못 올린 변경을 먼저 올리고 서버가 만든 백업을 받음 (서버 기록이 원본, 기록을 하나씩 받지 않아도 됨)
 // 서버 없이 쓰거나 오프라인이면 이 기기 기록으로 만듦
 async function saveFullBackup() {
-  if (isVocab()) saveReviewResult(true);
+  flushOpenArchive();
   if (web && navigator.onLine) {
     if (!(await flushToServer())) { alert('서버에 아직 못 올린 변경이 있어 전체 백업을 받지 못했습니다.\n인터넷 연결을 확인하고 다시 눌러 주십시오.'); return; }
+    clearTimeout(settingsTimer);
+    if (!(await syncSettings())) {
+      alert('설정의 서버 반영을 확인하지 못해 전체 백업을 중단했습니다. 연결과 접속 상태를 확인하고 다시 시도해 주세요.');
+      return;
+    }
     await downloadServerBackup('', '전체백업');
     render();
     return;
@@ -123,6 +141,7 @@ function restoreFullBackup(p) {
   const when = String(p.savedAt || '').slice(0, 10).replace(/-/g, '.');
   if (!confirm(`${when} 전체 백업을 불러오시겠습니까?\n\n보관 기록 ${list.length}개를 보관함에 합치고, 지금 학습지와 설정을 백업한 것으로 바꿉니다.\n(지금 학습지는 보관함에 남겨 둡니다)`)) return;
   if (isReviewing()) closeReviewSession();
+  flushOpenArchive();
   // 보관함: 같은 기록은 더 최근에 저장된 쪽을 남김
   let added = 0;
   for (const e of list) {
@@ -521,6 +540,7 @@ function loadFile(file) {
       if (!data || typeof data !== 'object' || !('words' in data || 'sentences' in data || 'meta' in data)) throw new Error('형식이 다름');
       if (isVocabLesson(data)) { enterVocab(normalize(data), null); setStatus('단어 학습지 파일을 불러왔습니다'); return; }
       if (hasContent() && !confirm('현재 작업 대신 이 파일을 여시겠습니까?')) return;
+      flushOpenArchive();
       draftState = null;
       draftUi = null;
       reviewSession = null;

@@ -231,7 +231,7 @@ const COLLECT_VIEWS = ['all', 'words', 'wrong'];
 async function startCollect(view = 'all') {
   // 열려 있는 복습·단어 학습지는 결과를 저장하고 닫은 뒤, 지금 학습지와 보관함을 함께 모읍니다.
   if (isReviewing()) closeReviewSession();
-  vocabFlush(); // 보관 기록을 편집하던 중이면 남은 변경을 먼저 저장
+  flushOpenArchive(); // 복습 목록을 만들기 전에 원본 갱신
   if (!library.length && !hasContent()) { alert('보관함에 기록이 없습니다.'); return; }
   if (!(await loadEverything())) return;
   const lesson = collectLesson();
@@ -441,7 +441,7 @@ const mockUnanswered = (part) => ({ listen: state.listening, read: allReadingQs(
 const mockLimit = (part, n) => (MOCK_MIN[part] ? MOCK_MIN[part] * n * 60 : 0); // 초, 0 = 제한 없음
 async function startMock() {
   if (isReviewing()) closeReviewSession();
-  vocabFlush();
+  flushOpenArchive();
   if (!library.length && !hasContent()) { alert('보관함에 기록이 없습니다.'); return; }
   if (!(await loadEverything())) return;
   const lesson = mockLesson();
@@ -578,13 +578,12 @@ function mockView() {
 /* ========================= 단어 학습지 =========================
    문제집에서 만난 단어를 빠르게 모아 두고 목록·카드로 외우는 화면.
    보관함에 kind: 'vocab' 기록으로 저장되고, 모아 복습에도 들어갑니다. */
-function vocabFlush() {
-  // 보관 기록을 편집하던 중이면 남은 변경을 먼저 그 기록에 저장
+function flushOpenArchive() {
   clearTimeout(archiveTimer);
-  if (!isReviewing() && session.source === 'archive' && session.archiveId && session.archivedFp !== fingerprint(state)) saveToLibrary(true);
+  if (isVocab()) return reviewSession.savedFp !== fingerprint(state) && saveReviewResult(true);
+  return isArchiveEdit() && session.archivedFp !== fingerprint(state) && saveToLibrary(true, true);
 }
 function enterVocab(lesson, id, savedAt = '') {
-  vocabFlush();
   if (isReviewing()) closeReviewSession();
   stashDraft();
   state = padVocab(normalize(lesson));
@@ -753,10 +752,13 @@ function vocabView() {
 async function openArchive(id, mode = 'edit') {
   if (entryIsVocab(library.find((x) => x.id === id))) return openVocab(id);
   if (isReviewing()) closeReviewSession();
-  const item = await fetchEntry(id);
+  let item = await fetchEntry(id);
   if (!item) return;
   if (isVocabLesson(item.lesson)) return openVocab(id);
-  if (hasContent() && session.archivedFp !== fingerprint(state)) saveToLibrary(true); // 지금 학습지는 보관해 두고 열기
+  if (isArchiveEdit()) {
+    flushOpenArchive();
+    item = library.find((entry) => entry.id === id && entry.lesson) || item;
+  } else if (hasContent() && session.archivedFp !== fingerprint(state)) saveToLibrary(true);
   draftState = null;
   draftUi = null;
   reviewSession = null;
@@ -805,11 +807,12 @@ function startNewLesson(ask = true, make = null) {
     ask = false;
   }
   const carry = make ? [] : carryWords();
-  const keep = hasContent() && session.archivedFp !== fingerprint(state);
+  const keep = (isArchiveEdit() || hasContent()) && session.archivedFp !== fingerprint(state);
   const msg = '새 학습지를 시작하시겠습니까?' + (keep ? '\n\n지금 학습지는 보관함에 자동으로 보관됩니다.' : '') + (carry.length ? `\n못 외운 단어 ${carry.length}개는 「지난 회차 단어」로 이어집니다.` : '');
   if (ask && hasContent() && !confirm(msg)) return;
   clearTimeout(archiveTimer);
-  if (keep) saveToLibrary(true);
+  if (isArchiveEdit()) flushOpenArchive();
+  else if (keep) saveToLibrary(true);
   state = make ? make() : newLesson();
   if (!state.meta.lid) state.meta.lid = newLid();
   if (!make) state.review = carry;

@@ -75,7 +75,8 @@ function backupLesson(lesson, note) {
 function saveToLibrary(silent = false, force = false) {
   if (isReviewing()) return saveReviewResult();
   if (!force && !hasContent()) return false;
-  const entry = upsertArchive(state, (state.meta.lid && sameLessonId(state)) || session.archiveId || sameLessonId(state));
+  const id = isArchiveEdit() ? session.archiveId : (state.meta.lid && sameLessonId(state)) || session.archiveId || sameLessonId(state);
+  const entry = upsertArchive(state, id);
   session.archiveId = entry.id;
   session.archivedFp = fingerprint(state);
   if (!silent) setStatus('보관함에 저장했습니다');
@@ -88,7 +89,7 @@ function saveReviewResult(silent = false) {
     const n = writeBackCollected();
     if (!silent) setStatus(n ? `모아 복습 결과를 원래 기록 ${n}개에 반영했습니다` : '반영할 새 결과가 없습니다');
   } else if (reviewSession.vocab) {
-    if (!lessonHasContent(state)) return false; // 빈 단어 학습지는 보관하지 않음
+    if (!lessonHasContent(state) && !library.some((e) => e.id === reviewSession.id)) return false; // 새 빈 기록만 제외
     const entry = upsertArchive(state, reviewSession.id);
     reviewSession.title = entry.title;
     if (!silent) setStatus('단어 학습지를 보관함에 저장했습니다');
@@ -380,7 +381,8 @@ function forgetKey() {
 const canSyncLesson = () => web && session.syncable && !isReviewing();
 function planSync(delay = 3000) {
   clearTimeout(syncTimer);
-  if (canSyncLesson()) syncTimer = setTimeout(syncLesson, delay);
+  const owner = session;
+  if (canSyncLesson()) syncTimer = setTimeout(() => { if (session === owner) syncLesson(); }, delay);
 }
 // target: 'lesson'(지금 학습지) · 'archive'(보관함) · 'settings'(설정). payload가 없으면 읽기.
 async function api(payload, target = 'lesson') {
@@ -419,15 +421,18 @@ async function syncLesson() {
     if (!isReviewing()) setStatus(syncText = session.syncable ? offlineText : localText());
     return;
   }
-  if (busy) { queued = true; return; }
+  const owner = session;
+  const current = () => session === owner && canSyncLesson() && !deviceWiped;
+  if (busy) { queued = owner; return; }
   busy = true;
   try {
-    if (!(await ensureAccess(true))) { setStatus(syncText = '이 기기에만 저장됨 · 접속 문구(비밀번호) 미입력'); return; }
+    const allowed = await ensureAccess(true);
+    if (!current()) return;
+    if (!allowed) { setStatus(syncText = '이 기기에만 저장됨 · 접속 문구(비밀번호) 미입력'); return; }
     if (!settingsPulled) syncSettings(); // 접속 문구를 막 넣은 경우: 설정도 바로 맞춤
     if (!marksPulled) syncMarks();
     const remote = await api();
-    // 받는 사이에 모아 복습·단어 학습지·복습을 열었으면 그 화면을 서버 학습지로 올리거나 덮어쓰지 않음
-    if (!canSyncLesson()) return;
+    if (!current()) return; // 새 일반 학습지도 동기화 가능하므로 세션까지 비교
     trackLesson();
     const at = remote?.savedAt || null;
     if (remote && at !== baseAt) {
@@ -465,19 +470,24 @@ async function syncLesson() {
     if (Date.now() < due) { planSync(due - Date.now()); return; }
     const sent = observed;
     const reply = await api({ baseAt: at, lesson: state });
+    if (!current()) return;
     trackLesson();
     dirty = observed !== sent;
     session.fresh = false;
     synced(reply.savedAt);
   } catch (err) {
-    if (err.status === 409) planSync(Math.max(0, due - Date.now()));
-    else if (err.status === 401) {
-      authLost();
-      setStatus(syncText = authErrorText());
-    } else setStatus(syncText = offlineText);
+    if (err.status === 401) {
+      if (!deviceWiped) authLost(); // 접속 상태는 기기 공통, 안내 문구는 요청한 화면에만 표시
+      if (current()) setStatus(syncText = authErrorText());
+    } else if (current()) {
+      if (err.status === 409) planSync(Math.max(0, due - Date.now()));
+      else setStatus(syncText = offlineText);
+    }
   } finally {
     busy = false;
-    if (queued) { queued = false; planSync(Math.max(0, due - Date.now())); }
+    const retry = queued;
+    queued = false;
+    if (retry === session && !deviceWiped) planSync(Math.max(0, due - Date.now()));
   }
 }
 // 설정(테마·디데이·대사): 기기마다 바꾼 시각(_at)을 비교해 더 나중 것을 따릅니다.
@@ -486,9 +496,14 @@ function planSettingsSync() {
   clearTimeout(settingsTimer);
   if (web) settingsTimer = setTimeout(syncSettings, 1500);
 }
-async function syncSettings() {
-  if (!web || !navigator.onLine || !(await ensureAccess(false))) return;
+let settingsQueue = Promise.resolve();
+function syncSettings() {
+  settingsQueue = settingsQueue.then(syncSettingsOnce, syncSettingsOnce);
+  return settingsQueue;
+}
+async function syncSettingsOnce() {
   try {
+    if (!web || !navigator.onLine || !(await ensureAccess(false))) return false;
     const remote = (await api(null, 'settings'))?.settings;
     settingsPulled = true;
     const rAt = Number(remote?._at) || 0;
@@ -500,7 +515,11 @@ async function syncSettings() {
       renderDday();
       renderQuote();
     } else if (lAt > rAt) await api({ settings }, 'settings');
-  } catch (e) { if (e.status === 401) authLost(); }
+    return true;
+  } catch (e) {
+    if (e.status === 401) authLost();
+    return false;
+  }
 }
 async function syncArchive(interactive = false) {
   const status = (text) => { const el = $('#archiveStatus'); if (el) el.textContent = text; };

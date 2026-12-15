@@ -354,6 +354,7 @@ const isVocab = () => !!reviewSession && !!reviewSession.vocab;
 const isCollecting = () => isReviewing() && !!reviewSession.collect;
 // 복습·단어 학습지를 열기 전에 지금 학습지와 화면 상태를 기억해 둡니다 (닫으면 그대로 돌아옴)
 function stashDraft() {
+  flushOpenArchive();
   draftState = cloneLesson(state);
   // fp: 복습 중 외움 체크 등이 학습지에도 반영됐는지 돌아올 때 비교 (바뀌었으면 동기화)
   draftUi = { mode: ui.mode, wordOrder: ui.wordOrder, session: { ...session }, fp: fingerprint(state) };
@@ -383,14 +384,18 @@ function trackLesson() {
   if (isVocab()) {
     // 단어 학습지는 고친 내용을 보관함 기록에 바로 저장 (서버 보관함으로 동기화)
     clearTimeout(archiveTimer);
-    archiveTimer = setTimeout(() => { if (isVocab()) saveReviewResult(true); }, 1500);
+    const owner = reviewSession;
+    archiveTimer = setTimeout(() => { if (reviewSession === owner) flushOpenArchive(); }, 1500);
     return;
   }
   if (isReviewing()) return;
   if (session.source === 'archive' && session.archiveId) {
     // 보관함에서 연 기록은 고친 내용을 그 기록에 바로 반영 (서버 보관함으로 동기화)
     clearTimeout(archiveTimer);
-    archiveTimer = setTimeout(() => { if (saveToLibrary(true)) { persist(); renderShelf(); } }, 3000);
+    const owner = session, id = session.archiveId;
+    archiveTimer = setTimeout(() => {
+      if (session === owner && session.archiveId === id && flushOpenArchive()) { persist(); renderShelf(); }
+    }, 3000);
     return;
   }
   dirty = true;
@@ -433,9 +438,9 @@ function undo(redo = false) {
 }
 function persist() {
   clearTimeout(saveTimer);
-  if (deviceWiped) return; // 접속 해제 직후: 지운 기록을 다시 쓰지 않음
+  if (deviceWiped) return false; // 접속 해제 직후: 지운 기록을 다시 쓰지 않음
   if (!undoField) checkpoint();
-  if (SHARE) return;
+  if (SHARE) return false;
   try {
     trackLesson();
     const lesson = isReviewing() && draftState ? draftState : state;
@@ -444,10 +449,13 @@ function persist() {
     const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}), ...(Array.isArray(x.hz) ? { hz: x.hz } : {}) }));
     localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], archiveBase: [...archiveBase], archivePatches: [...archivePatches], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
+    return true;
   } catch (e) {
-    setStatus('자동 저장 실패 · 파일로 저장하십시오');
+    setStatus('기기에 저장하지 못했습니다 · 파일로 저장하십시오');
+    return false;
+  } finally {
+    updateFooter();
   }
-  updateFooter();
 }
 function restore() {
   if (SHARE) {
