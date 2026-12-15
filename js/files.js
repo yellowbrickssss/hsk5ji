@@ -146,7 +146,10 @@ function restoreFullBackup(p) {
   let added = 0;
   for (const e of list) {
     const cur = library.find((x) => x.id === e.id);
-    if (cur && cur.savedAt >= e.savedAt && cur.lesson) continue;
+    if (cur && cur.savedAt >= e.savedAt) {
+      if (cur.savedAt === e.savedAt && !cur.lesson && !archivePending.has(e.id)) cur.lesson = e.lesson;
+      continue;
+    }
     const base = baseFor(e.id);
     archivePatches.delete(e.id);
     library = [e, ...library.filter((x) => x.id !== e.id)];
@@ -171,7 +174,7 @@ function restoreFullBackup(p) {
     }
     planMarksSync();
   }
-  adoptMarks();
+  if (marksPulled || (!web && serverChecked) || !onHttp) adoptMarks();
   applyMarks(state);
   settingsChanged();
   setBackupInfo({ at: Date.now(), snooze: 0 });
@@ -189,7 +192,9 @@ async function serverGet(query, quiet = false) {
     return await res.json();
   } catch (err) {
     if (err.status === 401) authLost();
-    if (!quiet) alert(err.status === 401 ? authErrorText() : '서버 백업을 받아오지 못했습니다. 잠시 뒤 다시 시도해 주십시오.');
+    if (!quiet) alert(err.status === 401 ? authErrorText()
+      : query === 'backup=now' && err.status === 409 ? '서버 기록을 모두 확인하지 못해 전체 백업을 만들지 않았습니다. 다시 시도해도 같으면 서버 기록을 확인해 주세요.'
+      : '서버 백업을 받아오지 못했습니다. 잠시 뒤 다시 시도해 주십시오.');
     return null;
   }
 }
@@ -244,7 +249,7 @@ const audioOn = () => web && !SHARE;
 const AU_SPEEDS = [0.75, 0.9, 1, 1.25];
 const au = new Audio();
 au.preload = 'auto';
-const player = { id: '', loading: '', speed: 1, up: null };
+const player = { id: '', loading: '', request: null, speed: 1, up: null };
 const auCache = new Map(); // id → blob URL (최근 8개)
 const fmtTime = (s) => (Number.isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00');
 const fmtSize = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`);
@@ -270,7 +275,7 @@ function audioBar(q, path, edit) {
   return `<div class="au-bar no-print" data-au="${esc(a.id)}">
     <div class="au-ctl">
       <button class="au-play" data-action="audio-play" data-arg="${path}" data-st="play" aria-label="재생"></button>
-      <button class="mini ghost" data-action="audio-back" title="5초 뒤로">↺ 5초</button>
+      <button class="mini ghost" data-action="audio-back" data-arg="${esc(a.id)}"${player.id === a.id ? '' : ' disabled'} title="5초 뒤로">↺ 5초</button>
       <input type="range" class="au-seek" min="0" max="1000" value="0" step="1" aria-label="재생 위치">
       <span class="au-time">0:00</span>
       <select class="au-speed" aria-label="재생 속도">${AU_SPEEDS.map((v) => `<option value="${v}"${v === player.speed ? ' selected' : ''}>${v}×</option>`).join('')}</select>
@@ -288,6 +293,8 @@ function paintPlayer() {
     btn.dataset.st = player.loading === id ? 'load' : mine && !au.paused ? 'pause' : 'play'; // 모양은 CSS로 그림 (글자 ▶·❚❚는 기기마다 크기가 달라짐)
     btn.setAttribute('aria-label', mine && !au.paused ? '멈춤' : '재생');
     const d = mine ? au.duration : NaN, t = mine ? au.currentTime : 0;
+    const back = bar.querySelector('[data-action="audio-back"]');
+    if (back) back.disabled = !mine;
     const seek = bar.querySelector('.au-seek');
     if (document.activeElement !== seek) seek.value = Number.isFinite(d) && d > 0 ? Math.round((t / d) * 1000) : 0;
     bar.querySelector('.au-time').textContent = Number.isFinite(d) ? `${fmtTime(t)} / ${fmtTime(d)}` : fmtTime(t);
@@ -298,6 +305,12 @@ function paintPlayer() {
 // 이 학습지에서 재생할 수 있는 파일: 듣기 문항 파일 + 끼워 넣은 기능의 녹음
 const lessonAudioIds = (L) => [...L.listening.map((q) => q.audio?.id), ...PLUG.audioIds.flatMap((f) => f(L))].filter(Boolean);
 function syncPlayer() {
+  const req = player.request;
+  if (req && !req.current()) {
+    req.ctl.abort();
+    player.request = null;
+    player.loading = '';
+  }
   if (player.id && (!audioOn() || !lessonAudioIds(state).includes(player.id))) resetPlayer();
   paintPlayer();
 }
@@ -310,24 +323,34 @@ async function audioPlay(path) {
   }
   let url = auCache.get(id);
   if (!url) {
-    if (!(await ensureAccess(true))) return;
+    const owner = state, ctl = new AbortController();
+    const current = () => !ctl.signal.aborted && state === owner && getPath(state, path) === q && (q?.audio || q)?.id === id;
+    const req = { current, ctl };
+    player.request = req;
     player.loading = id;
     paintPlayer();
     try {
-      const res = await fetch(`./api.php?audio=${id}`, { cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } });
+      if (!(await ensureAccess(true)) || !current()) return;
+      const res = await fetch(`./api.php?audio=${id}`, { signal: ctl.signal, cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } });
       if (!res.ok || res.headers.get('X-Lesson-API') !== '1') throw Object.assign(new Error(), { status: res.status });
-      url = URL.createObjectURL(await res.blob());
+      const blob = await res.blob();
+      if (!current()) return;
+      url = URL.createObjectURL(blob);
       auCache.set(id, url);
       if (auCache.size > 8) { const [old, u] = auCache.entries().next().value; if (old !== player.id) { URL.revokeObjectURL(u); auCache.delete(old); } }
     } catch (err) {
+      if (!current()) return;
       if (err.status === 401) authLost();
       alert(err.status === 401 ? authErrorText()
         : err.status === 404 ? (path.endsWith('.rec') ? '서버에 이 녹음 파일이 없습니다. 다시 녹음해 주십시오.' : '서버에 이 문항의 듣기 파일이 없습니다. 다시 올려 주십시오.')
         : `${path.endsWith('.rec') ? '녹음' : '듣기'} 파일을 받아오지 못했습니다. 잠시 뒤 다시 시도해 주십시오.\n\n원인: 서버 응답 ${err.status || '없음 (인터넷 연결)'}`);
       return;
     } finally {
-      player.loading = '';
-      paintPlayer();
+      if (player.request === req) {
+        player.request = null;
+        player.loading = '';
+        paintPlayer();
+      }
     }
   }
   resetPlayer();
@@ -453,6 +476,9 @@ function shareableLesson(lesson) {
     return Object.fromEntries(Object.entries(x).filter(([k]) => !own.includes(k)).map(([k, v]) => [k, strip(v)]));
   };
   const l = strip(JSON.parse(JSON.stringify(lesson)));
+  for (const item of Array.isArray(l.writing) ? l.writing : []) {
+    if (item && typeof item === 'object') delete item.ai;
+  }
   l.memo = '';
   return l;
 }
@@ -539,12 +565,14 @@ function loadFile(file) {
       const data = p && p.lesson ? p.lesson : p;
       if (!data || typeof data !== 'object' || !('words' in data || 'sentences' in data || 'meta' in data)) throw new Error('형식이 다름');
       if (isVocabLesson(data)) { enterVocab(normalize(data), null); setStatus('단어 학습지 파일을 불러왔습니다'); return; }
+      const incoming = normalize(data);
       if (hasContent() && !confirm('현재 작업 대신 이 파일을 여시겠습니까?')) return;
+      if (isReviewing()) {
+        closeReviewSession();
+        if (!isArchiveEdit() && hasContent() && session.archivedFp !== fingerprint(state)) saveToLibrary(true);
+      }
       flushOpenArchive();
-      draftState = null;
-      draftUi = null;
-      reviewSession = null;
-      state = normalize(data);
+      state = incoming;
       observed = JSON.stringify(state);
       session = { source: 'file', label: '불러온 파일 편집', syncable: false };
       ui.mode = 'edit';
@@ -583,8 +611,8 @@ Object.assign(ACTIONS, {
   'audio-play': (arg) => {
     audioPlay(arg);
   },
-  'audio-back': () => {
-    if (player.id) au.currentTime = Math.max(0, au.currentTime - 5);
+  'audio-back': (id) => {
+    if (id && id === player.id) au.currentTime = Math.max(0, au.currentTime - 5);
   },
   'audio-remove': (arg) => {
     audioRemove(arg);

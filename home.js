@@ -44,7 +44,7 @@
   const meta = lesson.meta || {};
   const count = (arr, f) => list(arr).filter((x) => x && has(x[f])).length;
   const words = count(lesson.words, 'hanzi');
-  const filled = words || count(lesson.listening, 'question') || count(lesson.sentences, 'zh') || count(lesson.writing, 'prompt') || has(lesson.reading?.passage) || list(lesson.readingMore).some((P) => has(P?.passage)) || has(lesson.memo);
+  const filled = standardLessonHasContent(lesson);
   const review = data.review && data.review.session ? data.review : null;
   const isNew = !filled && !library.length && !review;
 
@@ -177,6 +177,7 @@
     if (!['http:', 'https:'].includes(location.protocol)) return false;
     try {
       const res = await fetch('./api.php?ping=1', { cache: 'no-store' });
+      if (res.status >= 500) return res.headers.get('X-Lesson-API') === '1' || get(KEY + '.server') === '1';
       let ok = res.headers.get('X-Lesson-API') === '1';
       if (!ok && res.ok && (res.headers.get('Content-Type') || '').includes('json')) ok = (await res.json().catch(() => null))?.api === 1;
       set(KEY + '.server', ok ? '1' : '0');

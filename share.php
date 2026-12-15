@@ -41,6 +41,9 @@ function stripOwn($x) {
 }
 $share = preg_match('/^[a-z0-9]{7}$/D', $code) ? readJson("$dir/shares/$code.json") : null;
 $lesson = is_object($share) ? findLesson($dir, $share) : null;
+foreach ((array) ($lesson->writing ?? []) as $item) {
+    if (is_object($item)) unset($item->ai); // 첨삭에는 내 답 원문과 교정 내용이 들어 있습니다.
+}
 if (!$lesson) http_response_code(404);
 $title = $lesson ? (trim((string) ($lesson->meta->title ?? '')) ?: (string) ($share->title ?? '학습지')) : '없는 학습지';
 $date = $lesson ? (string) ($lesson->meta->date ?? $share->date ?? '') : '';

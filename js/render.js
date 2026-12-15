@@ -265,7 +265,12 @@ const BULK = {
     },
   },
 };
-const HEADER_WORDS = /^(#|no\.?|번호|한자|汉字|단어|병음|拼音|중국어|原文|문장|문제|题目|정답|答案)$/i;
+function bulkHeader(key, cells) {
+  const h = /^(#|no\.?|번호)$/i.test(cells[0]) ? cells.slice(1) : cells;
+  if (key === 'words') return /^(한자|汉字|단어|중국어)$/.test(h[0]) && /^(병음|拼音|pinyin)$/i.test(h[1]);
+  if (key === 'sentences') return /^(중국어|原文|문장)$/.test(h[0]) && /^(병음|拼音|pinyin)$/i.test(h[1]);
+  return /^(문제|题目)$/.test(h[0]) && /^A$/i.test(h[1]) && /^B$/i.test(h[2]);
+}
 // 품사처럼 보이는 칸: 명, 동사, 名, n., adj. … 「명·동」「名/动」처럼 여러 개도
 const POS_ONE = '(?:명사?|동사?|형용사|형|부사?|양사?|대사?|대명사|수사?|개사?|전치사|접속사|접|조사|감탄사|감|조동사|능원동사|수량사|의성어|성어|구|名词?|动词?|形容?词?|副词?|量词?|代词?|数词?|介词?|连词?|助词?|叹词?|拟声词|成语|短语|n|v|vt|vi|adj|adv|a|m|mw|pron|prep|conj|aux|int|num|cl)\\.?';
 const POS_LIKE = new RegExp(`^[(（\\[]?${POS_ONE}(?:\\s*[·・,，、/&+\\s]\\s*${POS_ONE})*[)）\\]]?$`, 'i');
@@ -279,17 +284,17 @@ async function bulkApply(key) {
   let headSwap = false;
   const rows = text
     .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !/^\|?\s*:?-{2,}/.test(l)) // 마크다운 표 구분선 제거
     .map((l) => {
-      let cells = l.includes('\t') ? l.split('\t') : l.replace(/^\|/, '').replace(/\|$/, '').split('|');
+      const row = l.trim();
+      let cells = l.includes('\t') ? l.split('\t') : row.replace(/^\|/, '').replace(/\|$/, '').split('|');
       cells = cells.map((c) => c.trim());
       // 맨 앞 번호 칸 제거 (칸이 남거나, 단어·문장인데 둘째 칸이 한자일 때)
       if (/^\d+[.)]?$/.test(cells[0]) && (cells.length > cfg.fields.length || (!cfg.path && /\p{Script=Han}/u.test(cells[1] || '')))) cells.shift();
       return cells;
     })
-    .filter((cells) => {
-      if (!cells.some((c) => HEADER_WORDS.test(c))) return true;
+    .filter((cells) => cells.some(has) && !cells.every((c) => /^:?-{2,}:?$/.test(c)))
+    .filter((cells, index) => {
+      if (index !== 0 || !bulkHeader(key, cells)) return true;
       if (key === 'words') headSwap = cells.indexOf('뜻') >= 0 && cells.indexOf('품사') > cells.indexOf('뜻'); // 머리줄이 「뜻 | 품사」 순서면
       return false; // 표 머리줄 제거
     })
@@ -360,30 +365,28 @@ function askChoice(msg, labels, title = '확인') {
 }
 
 /* ========================= 인쇄 ========================= */
-let savedTitle = document.title;
+let printSnapshot = null;
 function doPrint() {
-  if (ui.mode !== 'study') {
-    ui.mode = 'study';
-    render();
-  }
-  persist();
-  document.body.classList.toggle('print-exam', ui.printMode === 'exam');
-  savedTitle = document.title;
-  document.title = fileBase() + (ui.printMode === 'exam' ? '_시험지' : ''); // PDF 기본 파일명
-  setTimeout(() => window.print(), 80);
+  window.print();
 }
 // 인쇄할 때는 가리기를 풀고, 단어는 원래 순서·중→한 방향으로 (Ctrl+P로 인쇄해도 동일)
 function preparePrint() {
   if (printing) return;
+  printSnapshot = { title: document.title, mode: ui.mode };
   printing = true;
-  if (ui.mode !== 'study') ui.mode = 'study';
+  ui.mode = 'study';
+  document.body.classList.toggle('print-exam', ui.printMode === 'exam');
+  document.title = fileBase() + (ui.printMode === 'exam' ? '_시험지' : '');
   render();
 }
 window.addEventListener('beforeprint', preparePrint);
 window.addEventListener('afterprint', () => {
+  if (!printSnapshot) return;
   printing = false;
   document.body.classList.remove('print-exam');
-  document.title = savedTitle;
+  document.title = printSnapshot.title;
+  ui.mode = printSnapshot.mode;
+  printSnapshot = null;
   render();
 });
 

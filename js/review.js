@@ -35,7 +35,7 @@ function exGather() {
       const k = dictKey(zhOnly(w.example));
       if (!k || seen.has(k)) continue;
       seen.add(k);
-      out.push({ w: { ...w }, from });
+      out.push({ w: { ...w }, from, _known0: isKnown(w) });
     }
   };
   if (cur) add(cur, '지금 학습지');
@@ -99,7 +99,6 @@ function exDictCard(x) {
     ${result}`;
 }
 function showExamples() {
-  for (const x of exr.all) if (x._known0 === undefined) x._known0 = isKnown(x.w);
   const list = exList();
   if (exr.pos >= list.length) exr.pos = Math.max(0, list.length - 1);
   const nTodo = exr.all.filter((x) => !x._known0).length;
@@ -311,8 +310,13 @@ function writeBackCollected() {
   let n = 0;
   for (const [id, list] of ops) {
     const e = library.find((x) => x.id === id);
-    if (!e?.lesson) continue;
-    upsertArchive(applyOps(cloneLesson(e.lesson), list), id, e.title, list);
+    if (!e) continue; // 원본이 지워졌으면 되살리지 않음
+    if (!e.lesson) {
+      archivePatches.set(id, [...(archivePatches.get(id) || []), ...list]);
+      archiveChange(id, true);
+    } else {
+      upsertArchive(applyOps(cloneLesson(e.lesson), list), id, e.title, list);
+    }
     n++;
   }
   if (draftInSync) draftUi.session.archivedFp = fingerprint(draftState);
@@ -800,19 +804,21 @@ function closeReviewSession() {
   setStatus((changed ? (vocab ? '단어 학습지를 보관함에 저장했습니다 · ' : '복습 결과를 원래 기록에 저장했습니다 · ') : '') + (backToDraft ? '이전 작업 중인 학습지로 돌아왔습니다' : '새 학습지로 돌아왔습니다'));
 }
 // 새 학습지: 지금 학습지는 보관함에 자동 보관, 못 외운 단어는 「지난 회차 단어」로 이어짐
-function startNewLesson(ask = true, make = null) {
+function startNewLesson(ask = true, make = null, discardCurrent = false) {
   if (isReviewing()) {
     if (ask && !isVocab() && !confirm('복습을 마치고 새 학습지를 시작하시겠습니까?\n\n복습 결과는 원래 기록에 저장됩니다.')) return;
     closeReviewSession(); // 복습 결과는 마칠 때 자동 저장
     ask = false;
   }
   const carry = make ? [] : carryWords();
-  const keep = (isArchiveEdit() || hasContent()) && session.archivedFp !== fingerprint(state);
+  const keep = !discardCurrent && (isArchiveEdit() || hasContent()) && session.archivedFp !== fingerprint(state);
   const msg = '새 학습지를 시작하시겠습니까?' + (keep ? '\n\n지금 학습지는 보관함에 자동으로 보관됩니다.' : '') + (carry.length ? `\n못 외운 단어 ${carry.length}개는 「지난 회차 단어」로 이어집니다.` : '');
   if (ask && hasContent() && !confirm(msg)) return;
   clearTimeout(archiveTimer);
-  if (isArchiveEdit()) flushOpenArchive();
-  else if (keep) saveToLibrary(true);
+  if (keep) {
+    if (isArchiveEdit()) flushOpenArchive();
+    else saveToLibrary(true);
+  }
   state = make ? make() : newLesson();
   if (!state.meta.lid) state.meta.lid = newLid();
   if (!make) state.review = carry;
@@ -831,7 +837,7 @@ function startNewLesson(ask = true, make = null) {
 // 열린 학습지 지우기: 보관함 기록까지 지우고 빈 기본 학습지 + 보관함을 엶
 function deleteOpen() {
   if (isCollecting() || !confirm('이 학습지를 지울까요?\n보관함 기록도 함께 지워집니다.')) return;
-  const id = isReviewing() ? reviewSession.id : session.archiveId || sameLessonId(state);
+  const id = isReviewing() ? reviewSession.id : session.archiveId || (session.syncable ? sameLessonId(state) : '');
   if (id && library.some((x) => x.id === id)) {
     archiveChange(id, false);
     library = library.filter((x) => x.id !== id);
@@ -848,12 +854,13 @@ function goneElsewhere() {
 function dropOpen() {
   clearTimeout(archiveTimer);
   const gone = { lid: state.meta.lid || '', fp: fingerprint(state) };
-  const slot = !isReviewing() && session.source !== 'archive';
-  if (isReviewing()) {
+  const reviewing = isReviewing();
+  const slot = !reviewing && session.syncable;
+  if (reviewing) {
     reviewSession.savedFp = fingerprint(state); // 닫을 때 다시 보관하지 않게
     closeReviewSession(); // 단어 학습지 밑에 있던 학습지로 돌아온 뒤 새 학습지로 (그 학습지는 보관됨)
-  } else state = newLesson();
-  startNewLesson(false, newLesson);
+  }
+  startNewLesson(false, newLesson, !reviewing);
   session.gone = gone; // 서버에 남은 사본을 「다른 기기 버전」으로 보관하지 않게 (isGone)
   if (slot) { dirty = true; due = 0; }
   ui.shelfOpen = true;

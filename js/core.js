@@ -245,14 +245,7 @@ function fingerprint(lesson) {
 }
 function lessonHasContent(lesson) {
   const x = normalize(lesson);
-  return (
-    x.words.some((w) => has(w.hanzi)) ||
-    x.listening.some((q) => has(q.question) || has(q.script) || !!q.audio?.id) ||
-    x.sentences.some((s) => has(s.zh)) ||
-    x.writing.some((w) => has(w.prompt)) ||
-    passagesOf(x).some((P) => has(P.passage) || P.questions.some((q) => has(q.q))) ||
-    has(x.memo) || has(x.free?.text) || PLUG.parts.some((p) => p.hasContent(x))
-  );
+  return standardLessonHasContent(x) || PLUG.parts.some((p) => p.hasContent(x));
 }
 function carryWords(lesson = state) {
   const seen = new Set();
@@ -576,9 +569,9 @@ function planMarksSync(delay = 1500) {
 }
 async function syncMarks() {
   if (!web || !navigator.onLine || marksBusy) return;
-  if (!(await ensureAccess(false))) return;
   marksBusy = true;
   try {
+    if (!(await ensureAccess(false))) return;
     const put = {};
     for (const k of marksPending) if (validMark(marks[k]) && validMarkKey(k)) put[k] = marks[k];
     for (const k of marksPending) if (!validMarkKey(k)) marksPending.delete(k); // 서버가 받지 않는 한자 칸 (너무 긴 글)
@@ -599,8 +592,8 @@ async function syncMarks() {
       complete = await loadAllEntries(true);
       renderShelf();
     }
-    marksPulled = true;
-    if (first && adoptMarks()) changed = true;
+    marksPulled = complete;
+    if (first && complete && adoptMarks()) changed = true;
     if (first && complete) { try { localStorage.setItem(marksMigratedKey, '1'); } catch (e) { /* 저장소 사용 불가 */ } }
     if (changed) {
       applyMarks(state);

@@ -1049,7 +1049,7 @@ if (isset($_GET['shares']) && $method === 'GET') {
     exit;
 }
 
-// 설정(테마·디데이·대사): data/settings.json 하나. 더 나중에 바꾼 쪽을 고르는 건 앱이 합니다.
+// 설정은 data/settings.json에 저장하며 POST에서 최신 버전을 다시 확인합니다.
 $settingsFile = $dir . '/settings.json';
 if (isset($_GET['settings']) && $method === 'GET') {
     clearstatcache(true, $settingsFile);
@@ -1070,19 +1070,44 @@ function readJsonFile($path, $assoc = false) {
     if (!file_exists($path)) return null;
     return json_decode((string) @file_get_contents($path), $assoc);
 }
-function buildBackup($dir) {
-    $note = readJsonFile($dir . '/lesson.json');
-    $library = [];
-    $index = readJsonFile($dir . '/archive/index.json');
-    if (is_array($index)) {
-        foreach ($index as $m) {
-            if (!is_object($m) || !is_string($m->id ?? null) || !preg_match('/^arc_[a-z0-9]+$/D', $m->id)) continue;
-            $e = readJsonFile($dir . '/archive/' . $m->id . '.json');
-            if (is_object($e)) $library[] = $e;
+function backupLibrary($dir) {
+    $lock = @fopen($dir . '/archive.lock', 'c');
+    if (!$lock) return null;
+    try {
+        if (!flock($lock, LOCK_SH)) return null;
+        clearstatcache();
+        $index = $dir . '/archive/index.json';
+        $indexed = file_exists($index);
+        $path = $indexed ? $index : $dir . '/archive.json';
+        if (!$indexed && is_dir($dir . '/archive')) {
+            $files = glob($dir . '/archive/arc_*.json');
+            if ($files === false || $files) return null; // 목록 없는 개별 기록은 누락시키지 않음
         }
+        if (!file_exists($path)) return [];
+        $rows = readJsonFile($path);
+        if (!is_array($rows)) return null;
+        $library = [];
+        foreach ($rows as $m) {
+            $id = $m->id ?? null;
+            if (!is_string($id) || !preg_match('/^arc_[a-z0-9]+$/D', $id) || isset($library[$id])) return null;
+            $e = $indexed ? readJsonFile($dir . '/archive/' . $id . '.json') : $m;
+            if (($e->id ?? null) !== $id || !is_object($e->lesson ?? null) || !is_string($e->savedAt ?? null) || $e->savedAt === '') return null;
+            $library[$id] = $e;
+        }
+        return array_values($library);
+    } finally {
+        fclose($lock);
     }
+}
+function buildBackup($dir) {
+    $library = backupLibrary($dir);
+    if ($library === null) return null;
+    $note = readJsonFile($dir . '/lesson.json');
     $settings = readJsonFile($dir . '/settings.json');
     $marks = readJsonFile($dir . '/words.json');
+    if ((file_exists($dir . '/lesson.json') && !is_object($note->lesson ?? null))
+        || (file_exists($dir . '/settings.json') && !is_object($settings))
+        || (file_exists($dir . '/words.json') && !is_object($marks))) return null;
     return [
         'app' => 'zh-notepad', 'version' => 2, 'kind' => 'full', 'from' => 'server',
         'savedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z'),
@@ -1110,7 +1135,9 @@ if (isset($_GET['backups']) && $method === 'GET') {
 if (isset($_GET['backup']) && $method === 'GET') {
     $which = (string) $_GET['backup'];
     if ($which === 'now') {
-        $json = json_encode(buildBackup($dir), JSON_UNESCAPED_UNICODE);
+        $backup = buildBackup($dir);
+        if ($backup === null) failRequest(409, 'Incomplete backup');
+        $json = json_encode($backup, JSON_UNESCAPED_UNICODE);
         if ($json === false) failRequest(500, 'Cannot build backup');
         echo $json;
         exit;
@@ -1274,8 +1301,9 @@ if (!file_exists($todayBackup) && (is_dir($backupDir) || @mkdir($backupDir, 0750
     $block = @fopen($dir . '/backups.lock', 'c');
     if ($block && flock($block, LOCK_EX)) {
         clearstatcache(true, $todayBackup);
-        $hasData = file_exists($file) || file_exists($dir . '/archive/index.json') || file_exists($dir . '/words.json');
-        if (!file_exists($todayBackup) && $hasData && writeJson($backupDir, $todayBackup, buildBackup($dir))) {
+        $hasData = file_exists($file) || file_exists($dir . '/archive/index.json') || file_exists($dir . '/archive.json') || file_exists($dir . '/words.json') || file_exists($dir . '/settings.json');
+        $backup = !file_exists($todayBackup) && $hasData ? buildBackup($dir) : null;
+        if ($backup !== null && writeJson($backupDir, $todayBackup, $backup)) {
             foreach (array_slice(array_keys(backupDates($backupDir)), $backupKeep) as $old) @unlink("$backupDir/$old.json");
         }
         flock($block, LOCK_UN);
@@ -1367,6 +1395,9 @@ if (isset($_GET['share'])) {
             for ($i = 0; $i < 7; $i++) $code .= $abc[random_int(0, strlen($abc) - 1)];
         } while (file_exists("$shareDir/$code.json"));
     }
+    foreach ((array) ($body->lesson->writing ?? []) as $item) {
+        if (is_object($item)) unset($item->mine, $item->ai);
+    }
     $share = ['lid' => $lid, 'title' => $body->title, 'date' => $body->date, 'sharedAt' => gmdate('Y-m-d\TH:i:s\Z'), 'lesson' => $body->lesson];
     if (!writeJson($shareDir, "$shareDir/$code.json", $share)) failRequest(500, 'Cannot save share');
     flock($lock, LOCK_UN);
@@ -1378,8 +1409,21 @@ if (isset($_GET['share'])) {
 if (isset($_GET['settings'])) {
     if (!is_object($body->settings ?? null)) failRequest(400, 'Expected settings');
     if (strlen(json_encode($body->settings)) > 256 * 1024) failRequest(413, 'Settings too large');
-    if (!writeJson($dir, $settingsFile, $body->settings)) failRequest(500, 'Cannot save settings');
-    echo json_encode(['ok' => true]);
+    $lock = @fopen($dir . '/settings.lock', 'c');
+    if (!$lock || !flock($lock, LOCK_EX)) failRequest(503, 'Cannot lock settings');
+    $current = readJsonFile($settingsFile);
+    if (file_exists($settingsFile) && !is_object($current)) failRequest(500, 'Cannot read settings');
+    $stamp = static function ($s) {
+        if (!$s) return 0;
+        return is_numeric($s->_at ?? null) && $s->_at > 0 ? (float)$s->_at : (count((array)$s) ? 1 : 0);
+    };
+    if (!$current || $stamp($body->settings) > $stamp($current)) {
+        $current = $body->settings;
+        if (!writeJson($dir, $settingsFile, $current)) failRequest(500, 'Cannot save settings');
+    }
+    flock($lock, LOCK_UN);
+    fclose($lock);
+    echo json_encode(['ok' => true, 'settings' => $current], JSON_UNESCAPED_UNICODE);
     exit;
 }
 

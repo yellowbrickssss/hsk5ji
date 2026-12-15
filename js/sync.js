@@ -170,6 +170,7 @@ async function loadAllEntries(quiet = false) {
       mergeLibrary(await api({ add: [], remove: [], get: missing.slice(k, k + 50) }, 'archive'));
     }
     persist();
+    if (library.some((entry) => !entry.lesson)) throw new Error('보관 기록 본문 누락');
     return true;
   } catch (err) {
     if (err.status === 401) authLost();
@@ -192,6 +193,7 @@ async function probeServer() {
   try { cached = localStorage.getItem(serverKey); } catch (e) { /* 저장소 사용 불가 */ }
   try {
     const res = await fetch('./api.php?ping=1', { cache: 'no-store' });
+    if (res.status >= 500) return res.headers.get('X-Lesson-API') === '1' || cached === '1';
     let ok = res.headers.get('X-Lesson-API') === '1';
     if (!ok && res.ok && (res.headers.get('Content-Type') || '').includes('json')) ok = (await res.json().catch(() => null))?.api === 1;
     try { localStorage.setItem(serverKey, ok ? '1' : '0'); } catch (e) { /* 저장소 사용 불가 */ }
@@ -504,21 +506,42 @@ function syncSettings() {
 async function syncSettingsOnce() {
   try {
     if (!web || !navigator.onLine || !(await ensureAccess(false))) return false;
-    const remote = (await api(null, 'settings'))?.settings;
+    const stamp = (s) => Number(s?._at) > 0 ? Number(s._at) : (s && Object.keys(s).length ? 1 : 0);
+    let remote = (await api(null, 'settings'))?.settings;
+    if (stamp(settings) > stamp(remote)) remote = (await api({ settings }, 'settings')).settings;
     settingsPulled = true;
-    const rAt = Number(remote?._at) || 0;
-    const lAt = Number(settings._at) || (Object.keys(settings).length ? 1 : 0); // 시각 없는 예전 설정은 서버 쪽에 짐
-    if (remote && typeof remote === 'object' && rAt > lAt) {
+    if (remote && typeof remote === 'object' && stamp(remote) >= stamp(settings) && JSON.stringify(remote) !== JSON.stringify(settings)) {
       settings = remote;
       saveSettings();
       applyTheme();
       renderDday();
       renderQuote();
-    } else if (lAt > rAt) await api({ settings }, 'settings');
+    }
     return true;
   } catch (e) {
     if (e.status === 401) authLost();
     return false;
+  }
+}
+async function hydrateReviewPatches() {
+  const ids = [...archivePatches.keys()].filter((id) => archivePending.get(id) === true && !library.find((e) => e.id === id)?.lesson);
+  for (let i = 0; i < ids.length; i += 50) {
+    const batch = ids.slice(i, i + 50);
+    const data = await api({ add: [], remove: [], get: batch }, 'archive');
+    for (const id of batch) {
+      const ops = archivePatches.get(id);
+      if (!ops || archivePending.get(id) !== true || library.find((e) => e.id === id)?.lesson) continue;
+      const src = (data.entries || []).find((e) => e.id === id);
+      if (!src?.lesson) {
+        if (data.library.some((e) => e.id === id)) throw new Error('복습 원본을 받지 못했습니다');
+        archiveDone(id);
+        library = library.filter((e) => e.id !== id);
+        continue;
+      }
+      const updated = { ...archiveEntry(applyOps(cloneLesson(src.lesson), ops)), id, title: src.title };
+      archiveBase.set(id, src.savedAt);
+      library = [updated, ...library.filter((e) => e.id !== id)];
+    }
   }
 }
 async function syncArchive(interactive = false) {
@@ -538,6 +561,7 @@ async function syncArchive(interactive = false) {
     let rounds = 0;
     do {
       if (++rounds > 8) throw new Error('보관함 버전이 계속 엇갈림');
+      await hydrateReviewPatches();
       const sent = new Map(), add = [], remove = [];
       let bytes = 0;
       // sent: id → 보낸 버전(savedAt) / 'remove' / null(보낼 내용 없음)
@@ -551,7 +575,7 @@ async function syncArchive(interactive = false) {
         } else if (!added) {
           remove.push(id);
           sent.set(id, 'remove');
-        } else sent.set(id, null);
+        } else if (!archivePatches.has(id)) sent.set(id, null); // 본문을 기다리는 풀이 변경은 다음 차례로
       }
       const data = await api({ add, remove }, 'archive');
       const conflicts = new Set(Array.isArray(data.conflicts) ? data.conflicts : []);

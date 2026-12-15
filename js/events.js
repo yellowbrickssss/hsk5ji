@@ -63,7 +63,7 @@ document.addEventListener('input', (e) => {
       settings.theme = 'custom';
       settings.color = el.value;
       el.closest('.swatch')?.style.setProperty('--sw', readableAccent(el.value)); // 실제로 쓰이는 색
-      document.querySelectorAll('#settingsBody .swatch').forEach((b) => b.classList.toggle('on', b.contains(el)));
+      el.closest('.swatches')?.querySelectorAll('.swatch').forEach((b) => b.classList.toggle('on', b.contains(el)));
     } else {
       ownSettingList(path.split('.')[0]);
       setPath(settings, path, el.value);
@@ -87,7 +87,7 @@ document.addEventListener('input', (e) => {
     setPath(state, path, v);
     const km = path.match(/^(words|review)\.(\d+)\.known$/);
     if (km) setKnown(state[km[1]][Number(km[2])]?.hanzi, v);
-    if (path.endsWith('.type') && !PLUG.parts.some((p) => path.startsWith(p.key + '.'))) setPath(state, path.replace(/\.type$/, '.answer'), ''); // 문제 유형 바꾸면 정답 초기화 (끼워 넣은 칸은 자기 규칙대로)
+    if (/^(?:reading|readingMore\.\d+)\.questions\.\d+\.type$/.test(path)) setPath(state, path.replace(/\.type$/, '.answer'), ''); // 독해 객관식 ↔ OX는 답 형식이 달라짐
     const mirror = el.nextElementSibling;
     if (mirror && mirror.classList.contains('print-text')) mirror.innerHTML = has(v) ? nl2br(v) : '';
     PLUG.input.forEach((f) => f(path, v, el));

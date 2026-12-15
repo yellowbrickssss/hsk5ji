@@ -77,8 +77,14 @@ document.addEventListener('submit', async (e) => {
 async function refreshApp() {
   persist();
   try {
-    if ('serviceWorker' in navigator) for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister();
-    if (window.caches) for (const k of await caches.keys()) await caches.delete(k);
+    const scope = new URL('./', location.href).href;
+    const script = new URL('sw.js', scope).href;
+    if ('serviceWorker' in navigator) {
+      const r = await navigator.serviceWorker.getRegistration(scope);
+      if (r?.scope === scope && [r.installing, r.waiting, r.active].some((w) => w?.scriptURL === script)) await r.unregister();
+    }
+    const prefix = `zh-notepad:${encodeURIComponent(scope)}:`;
+    if (window.caches) for (const k of await caches.keys()) if (k.startsWith(prefix)) await caches.delete(k);
   } catch (e) { /* 지원 안 하는 브라우저 */ }
   const u = new URL(location.href);
   u.searchParams.set('v', Date.now().toString(36));
