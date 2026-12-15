@@ -147,6 +147,7 @@ function aiErrorText(err) {
 }
 function aiErrorCause(err) {
   const st = err.status, d = err.data || null, g = d?.gemini, e = d?.error || '';
+  if (e === 'TTS cooldown') return ['AI 음성이 대기 중입니다.', `${Math.max(1, Math.ceil(Number(d.retryAfter) / 60))}분 후 다시 시도해 주세요.`];
   if (st === 'timeout') return ['AI 응답이 오지 않았습니다.', '기다리는 시간 안에 서버 답이 없음 (잠시 뒤 다시)'];
   if (!st) return ['서버에 연결하지 못했습니다.', `이 기기의 인터넷 연결이 끊김${err.message ? ` (${String(err.message).slice(0, 80)})` : ''}`];
   if (d?.qwen !== undefined) return qwenErrorCause(d.qwen, e === 'Key check failed');
@@ -340,10 +341,18 @@ function waStop() {
   wa.playing = false;
   if (typeof paintTtsAll === 'function') paintTtsAll();
 }
-async function waPlay(buf, key, from = 0, dur, rate = 1) {
+function beginTtsPlayback() {
+  const ticket = ++speakGen;
+  pauseFileAudio();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
   waStop();
+  return ticket;
+}
+async function waPlay(buf, key, from = 0, dur, rate = 1) {
+  const ticket = beginTtsPlayback();
   const ctx = waCtx();
   if (ctx.state === 'suspended') await ctx.resume();
+  if (ticket !== speakGen) return;
   const src = ctx.createBufferSource();
   src.buffer = buf;
   src.playbackRate.value = rate;
@@ -551,9 +560,7 @@ async function aiGroupSay(dataPath, arg) {
   const d = getPath(state, dataPath) || {}, text = aiLine(getPath(state, arg));
   if (!has(text)) return;
   const lines = [...aiList(d.sentences), ...aiList(d.lines), ...aiList(d.phrases), ...aiList(d.better)].map((x) => aiLine(x.zh)).filter(has);
-  const gen = ++speakGen;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  waStop();
+  const gen = beginTtsPlayback();
   const t0 = Date.now();
   try { await fetchLines(lines.includes(text) ? lines : [text]); } catch (err) {
     if (err.status === 401) { authLost(); return; }
@@ -595,9 +602,7 @@ async function ttsAll() {
     if (wa.playing) waPause(); else waPlay(wa.buf, key, wa.off);
     return;
   }
-  const gen = ++speakGen;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  waStop();
+  const gen = beginTtsPlayback();
   const t0 = Date.now();
   let bufs;
   ttsAllLoading = '받는 중…';
@@ -661,9 +666,7 @@ async function quoteSay() {
   const list = shownQuotes();
   const line = String(list[quoteIdx % list.length]?.zh || '').trim();
   if (!line) return;
-  const gen = ++speakGen;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  waStop();
+  const gen = beginTtsPlayback();
   let buf;
   try { [buf] = await fetchLines([line]); } catch (err) {
     if (err.status === 401) { authLost(); return; }
@@ -691,9 +694,7 @@ async function quoteTtsAll(btn = document.querySelector('[data-action="quote-tts
 async function listenSay(q) {
   const lines = scriptLines(q);
   if (!lines.length) return;
-  const gen = ++speakGen;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  waStop();
+  const gen = beginTtsPlayback();
   const t0 = Date.now();
   let bufs;
   try { bufs = await fetchLines(lines); } catch (err) {
@@ -735,9 +736,7 @@ async function saySegment(w, k, again = false) {
   if (!w || !has(w.hanzi)) return false;
   const t = segText(w, k);
   if (!has(t)) return false;
-  const gen = ++speakGen;
-  if ('speechSynthesis' in window) speechSynthesis.cancel();
-  waStop();
+  const gen = beginTtsPlayback();
   const one = t + '。';
   if (again) {
     // 다시 받기: 단어·예문 둘 다 지우고 한 줄씩 따로 받음 (한 요청에 묶으면 또 잘라야 하므로)
@@ -762,9 +761,9 @@ async function saySegment(w, k, again = false) {
   try { const [buf] = await fetchLines([one], { cachedOnly: true }); if (gen === speakGen) waPlay(buf, 'seg', 0); return true; } catch (e) { /* 따로 받은 소리 없음 */ }
   const { line, kinds } = wordLine(w);
   const at = kinds.indexOf(k);
-  if (at < 0) return false;
+  if (at < 0) return gen !== speakGen;
   let buf;
-  try { [buf] = await fetchLines([line], { cachedOnly: true }); } catch (err) { return false; }
+  try { [buf] = await fetchLines([line], { cachedOnly: true }); } catch (err) { return gen !== speakGen; }
   if (gen !== speakGen) return true;
   const cut = kinds.length > 1 ? lineCut(buf, Math.max(1, [...line.slice(0, line.indexOf('。'))].filter((c) => /\p{Script=Han}/u.test(c)).length)) : null;
   if (kinds.length > 1 && !cut) return false;
@@ -966,7 +965,7 @@ async function genWrongPick() {
   return b;
 }
 const genLines = () => scriptLines({ script: gen.item?.script });
-async function genAudio(play = false) {
+async function genAudio(play = false, ticket = speakGen) {
   const it = gen.item;
   if (!it || gen.audio === 'loading') return;
   gen.audio = 'loading';
@@ -977,14 +976,16 @@ async function genAudio(play = false) {
     if (gen.item !== it) return;
     gen.audio = 'ok';
     genPaintSay();
-    if (play) { ttsReadyAlert(t0); waPlay(bufs.length > 1 ? joinBufs(bufs) : bufs[0], 'gen', 0); } // 오래 걸렸으면 알린 뒤 읽음
+    if (play && ticket === speakGen && $('#genDialog').open) { ttsReadyAlert(t0); waPlay(bufs.length > 1 ? joinBufs(bufs) : bufs[0], 'gen', 0); }
   } catch (err) {
     if (gen.item !== it) return;
     gen.audio = 'fail';
     genPaintSay();
     if (err.status === 401) authLost();
-    else if (play) ttsFailAlert(err);
-    if (play) speak(it.script, false, 0.9, true);
+    if (play && ticket === speakGen && $('#genDialog').open) {
+      if (err.status !== 401) ttsFailAlert(err);
+      speak(it.script, false, 0.9, true);
+    }
   }
 }
 const genPaintSay = (t) => document.querySelectorAll('.gen-say').forEach((b) => { b.textContent = t || '▶ 듣기'; b.disabled = !!t; });
@@ -994,10 +995,9 @@ async function genSay(what) {
   if (what !== 'script') { speak(String(getPath(it, what) ?? ''), false, 0.9); return; }
   if (!ttsOn() || gen.audio === 'fail') { speak(it.script, false, 0.9, !ttsOn()); return; }
   if (wa.playing && wa.key === 'gen') { waStop(); return; }
-  if (gen.audio === 'ok') {
-    const bufs = await fetchLines(genLines());
-    waPlay(bufs.length > 1 ? joinBufs(bufs) : bufs[0], 'gen', 0);
-  } else genAudio(true);
+  if (gen.audio === 'loading') return;
+  const ticket = beginTtsPlayback();
+  await genAudio(true, ticket);
 }
 // 중국어 글을 낱말로 나눠 누를 수 있게 (고른 낱말은 테마색). 문제 창에서만 씀.
 // 낱말 경계는 AI가 준 seg(「我|昨天|去」)로 가장 긴 것부터 맞춤. 없으면 브라우저 낱말 나누기.
@@ -1066,6 +1066,7 @@ async function genAddWords() {
       relearn([w]);
     }
   });
+  if (!title) { genPaintWords(); return; }
   gen.sel = new Set();
   document.querySelectorAll('#genBody .gw.on').forEach((el) => el.classList.remove('on'));
   genPaintWords(`「${title}」에 넣음 ✓`);
@@ -1085,7 +1086,7 @@ function genChoice(q, key, { title, no = '' } = {}) {
 function genWriteView(it) {
   const n = [...String(gen.mine).replace(/\s/g, '')].length, target = it.part === 'write100' ? 100 : 200;
   const fb = gen.fb;
-  const fbHtml = fb ? `<div class="ai-box"><p class="ai-comment">${nl2br(fb.comment || '')}</p>
+  const fbHtml = fb ? `<div class="ai-box"><small id="genFbStale"${fb.src === gen.mine ? ' hidden' : ''}>수정 전 답안 기준</small><p class="ai-comment">${nl2br(fb.comment || '')}</p>
       ${has(fb.corrected) ? `<div class="ai-row"><span class="lbl">고친 글</span><p class="zh ai-zh">${nl2br(fb.corrected)}</p></div>` : ''}
       <div class="ai-row"><span class="lbl">고친 곳</span>${aiList(fb.fixes).length ? `<ul class="ai-fixes">${aiList(fb.fixes).map((f) => `<li><span class="zh"><del>${esc(f.from)}</del> → <b>${esc(f.to)}</b></span><small>${esc(f.why)}</small></li>`).join('')}</ul>` : '<p class="muted">틀린 곳 없음</p>'}</div></div>` : '';
   const task = it.part === 'write100'
@@ -1146,12 +1147,13 @@ function genPick(arg) {
 async function genFeedback() {
   const it = gen.item;
   if (!it || gen.fbBusy || !has(gen.mine)) return;
+  const src = gen.mine;
   gen.fbBusy = true;
   genShow();
   try {
     const r = await aiAskFetch({ task: 'write', kind: labelOf(GEN_PARTS, it.part), target: it.part === 'write100' ? 100 : 200,
-      prompt: genPrompt(it), hints: it.hints || '', mine: gen.mine });
-    if (gen.item === it) gen.fb = { ...r.data, at: r.at, model: r.model, src: gen.mine };
+      prompt: genPrompt(it), hints: it.hints || '', mine: src });
+    if (gen.item === it) gen.fb = { ...r.data, at: r.at, model: r.model, src };
   } catch (err) {
     if (err.status === 401) authLost();
     aiAlert(err, aiErrorText(err));
@@ -1209,6 +1211,10 @@ async function intoAiLesson(fn) {
   if (web && navigator.onLine) { await waitIdle(() => archiveBusy); await syncArchive(); await waitIdle(() => archiveBusy); }
   const e = library.find((x) => (x.kind === 'ai' || x.lesson?.meta?.ai) && x.date === day);
   const full = e ? await fetchEntry(e.id) : null;
+  if (e && !full?.lesson) {
+    setStatus('기존 AI 학습지를 열지 못했습니다. 다시 시도해 주세요.');
+    return null;
+  }
   const L = full ? normalize(JSON.parse(JSON.stringify(full.lesson))) : newAiLesson();
   fn(L);
   upsertArchive(L, full ? full.id : lidArchiveId(L.meta.lid));
@@ -1226,7 +1232,9 @@ async function genSave() {
   }
 }
 $('#genDialog')?.addEventListener('close', () => {
+  ++speakGen;
   if (wa.key === 'gen') waStop();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
   if (isMock() && reviewSession.mock.step < 0) mockRedraw(); // 모의시험 「AI로 채우기」로 넣은 문제도 뽑히게
 });
 $('#exDialog')?.addEventListener('close', () => { if (wa.key === 'seg') waStop(); examplesClosed(); });

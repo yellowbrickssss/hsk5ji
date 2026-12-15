@@ -53,6 +53,7 @@ const waitVoices = (ms) => new Promise((resolve) => {
 async function speak(raw, retry = false, rate = 0.9, device = false, gem = false) {
   const text = zhOnly(raw);
   if (!has(text)) return;
+  pauseFileAudio();
   if (!retry && !device && gem && ttsOn()) {
     const gen = ++speakGen;
     if ('speechSynthesis' in window) speechSynthesis.cancel();
@@ -79,7 +80,7 @@ async function speak(raw, retry = false, rate = 0.9, device = false, gem = false
   let started = false;
   u.onstart = u.onend = () => { started = true; };
   u.onerror = (e) => { if (!started && e.error !== 'interrupted' && e.error !== 'canceled') again(`오류 ${e.error}`); };
-  const go = () => { speechSynthesis.resume(); speechSynthesis.speak(u); };
+  const go = () => { if (gen === speakGen) { speechSynthesis.resume(); speechSynthesis.speak(u); } };
   if (IOS && !retry) go(); else setTimeout(go, busy ? 80 : 0);
   // 오류도 없이 조용히 넘어가는 기기가 있어, 10초가 지나도 읽기 시작하지 않으면 한 번 더 해 보고 알립니다.
   setTimeout(() => { if (!started && !speechSynthesis.speaking) again('응답 없음'); }, 10000);

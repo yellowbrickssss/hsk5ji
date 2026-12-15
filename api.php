@@ -744,9 +744,7 @@ if (isset($_GET['ai'])) {
                 // 지시문을 소리로 말해 버리면(영어 설명 등) 글자 수보다 훨씬 김 → 지시문 없이 한 번 더
                 $maxSec = 0.45 * preg_match_all('/[\p{Han}0-9A-Za-z]/u', $text) + 0.8 * substr_count($text, "\n") + 2.5;
                 $plain = false;
-                $aiLimit('tts-usage.json', 3000, 300);
                 $t0 = microtime(true);
-                ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
                 register_shutdown_function(function () use ($dir, $t0) {
                     $e = error_get_last();
                     if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR], true))
@@ -758,7 +756,14 @@ if (isset($_GET['ai'])) {
                 $out = (array) (json_decode((string) @file_get_contents($outFile), true) ?: []);
                 $all = (array) ($conf['ttsModels'] ?? []);
                 $models = array_values(array_unique(array_merge([$gemTts], aiAuto(array_diff($all, [$gemTts])))));
-                $try = array_values(array_filter($models, function ($m) use ($out) { return ($out[$m] ?? 0) < time() - 3600; })) ?: [$gemTts];
+                $now = time();
+                $try = array_values(array_filter($models, function ($m) use ($out, $now) { return ($out[$m] ?? 0) + 3600 <= $now; }));
+                if (!$try) {
+                    $retry = min(array_map(function ($m) use ($out) { return $out[$m] + 3600; }, $models)) - $now;
+                    echo json_encode(['aiFail' => 1, 'gemini' => 429, 'error' => 'TTS cooldown', 'retryAfter' => $retry]); exit;
+                }
+                $aiLimit('tts-usage.json', 3000, 300);
+                ttsLog($dir, ['s' => 'start', 'v' => $cv, 'n' => $len($text), 'lim' => $phpLimit0]);
                 $pcm = null;
                 $fail = null;
                 for ($k = 0; $k < count($try) && $k < 6; $k++) {
@@ -1065,12 +1070,14 @@ if (isset($_GET['settings']) && $method === 'GET') {
 // 서버 백업: 앱의 「전체 백업」 파일과 같은 형식 (지금 학습지 + 보관함 전체 + 설정 + 단어 외움 상태)
 $backupDir = $dir . '/backups';
 $backupKeep = 14; // 날짜별 자동 백업을 최근 며칠치 남길지
+$backupWarnFile = $dir . '/backup-warn.json'; // 마지막 자동 백업에 빠진 기록이 있었거나 실패했으면 남김
 function readJsonFile($path, $assoc = false) {
     clearstatcache(true, $path);
     if (!file_exists($path)) return null;
     return json_decode((string) @file_get_contents($path), $assoc);
 }
-function backupLibrary($dir) {
+// $skip: 자동 백업용. 못 읽는 기록 하나 때문에 백업 전체를 건너뛰지 않고, 그 기록만 빼고 개수를 셉니다.
+function backupLibrary($dir, $skip = false, &$skipped = 0) {
     $lock = @fopen($dir . '/archive.lock', 'c');
     if (!$lock) return null;
     try {
@@ -1089,9 +1096,12 @@ function backupLibrary($dir) {
         $library = [];
         foreach ($rows as $m) {
             $id = $m->id ?? null;
-            if (!is_string($id) || !preg_match('/^arc_[a-z0-9]+$/D', $id) || isset($library[$id])) return null;
-            $e = $indexed ? readJsonFile($dir . '/archive/' . $id . '.json') : $m;
-            if (($e->id ?? null) !== $id || !is_object($e->lesson ?? null) || !is_string($e->savedAt ?? null) || $e->savedAt === '') return null;
+            $e = is_string($id) && preg_match('/^arc_[a-z0-9]+$/D', $id) && !isset($library[$id]) ? ($indexed ? readJsonFile($dir . '/archive/' . $id . '.json') : $m) : null;
+            if (($e->id ?? null) !== $id || !is_object($e->lesson ?? null) || !is_string($e->savedAt ?? null) || $e->savedAt === '') {
+                if (!$skip) return null;
+                $skipped++;
+                continue;
+            }
             $library[$id] = $e;
         }
         return array_values($library);
@@ -1099,8 +1109,9 @@ function backupLibrary($dir) {
         fclose($lock);
     }
 }
-function buildBackup($dir) {
-    $library = backupLibrary($dir);
+function buildBackup($dir, $skip = false) {
+    $skipped = 0;
+    $library = backupLibrary($dir, $skip, $skipped);
     if ($library === null) return null;
     $note = readJsonFile($dir . '/lesson.json');
     $settings = readJsonFile($dir . '/settings.json');
@@ -1110,6 +1121,7 @@ function buildBackup($dir) {
         || (file_exists($dir . '/words.json') && !is_object($marks))) return null;
     return [
         'app' => 'zh-notepad', 'version' => 2, 'kind' => 'full', 'from' => 'server',
+        'skippedEntries' => $skipped, // 앞쪽에 둠: 목록(?backups)이 파일 앞부분만 읽고 부분 백업인지 압니다
         'savedAt' => (new DateTimeImmutable('now', new DateTimeZone('UTC')))->format('Y-m-d\TH:i:s.v\Z'),
         'lesson' => is_object($note) && is_object($note->lesson ?? null) ? $note->lesson : null,
         'library' => $library,
@@ -1128,7 +1140,10 @@ function backupDates($backupDir) {
 }
 if (isset($_GET['backups']) && $method === 'GET') {
     $list = [];
-    foreach (backupDates($backupDir) as $date => $size) $list[] = ['date' => $date, 'size' => $size];
+    foreach (backupDates($backupDir) as $date => $size) {
+        $head = (string) @file_get_contents("$backupDir/$date.json", false, null, 0, 200);
+        $list[] = ['date' => $date, 'size' => $size, 'partial' => (bool) preg_match('/"skippedEntries":[1-9]/', $head)];
+    }
     echo json_encode(['backups' => $list]);
     exit;
 }
@@ -1150,15 +1165,39 @@ if (isset($_GET['backup']) && $method === 'GET') {
 // 쓰지 않는 파일 정리 (설정 「서버 파일 정리」): 지금 학습지·보관함·자동 백업 어디에도 없는 듣기 파일(하루 지난 것),
 // 옛 방식(v32~v34)으로 받아 둔 음성. 듣기 파일은 지우거나 바꿔도 되돌리기(Ctrl+Z)가 되도록 바로 지우지 않음.
 if (isset($_GET['cleanup']) && $method === 'POST') {
-    $used = '';
-    foreach (array_merge([$dir . '/lesson.json'], glob($dir . '/archive/*.json') ?: [], glob($backupDir . '/*.json') ?: []) as $f) $used .= (string) @file_get_contents($f);
-    preg_match_all('/a_[a-z0-9]{6,40}/', $used, $m);
-    $used = array_flip($m[0]);
+    $stop = function () { failRequest(409, 'Incomplete cleanup scan'); };
+    $locks = [];
+    foreach (['backups', 'archive', 'lesson', 'shares'] as $name) {
+        $h = @fopen("$dir/$name.lock", 'c');
+        if (!$h || !flock($h, LOCK_SH | LOCK_NB)) $stop();
+        $locks[] = $h;
+    }
+    if (backupLibrary($dir) === null) $stop();
+    $files = [];
+    foreach (['lesson.json', 'archive.json'] as $name) if (file_exists("$dir/$name")) $files[] = "$dir/$name";
+    foreach (['archive', 'backups', 'shares'] as $name) {
+        $folder = "$dir/$name";
+        if (!file_exists($folder)) continue;
+        $entries = @scandir($folder);
+        if ($entries === false) $stop();
+        foreach ($entries as $entry) if (substr($entry, -5) === '.json') $files[] = "$folder/$entry";
+    }
+    $used = [];
+    foreach ($files as $f) {
+        $record = readJsonFile($f);
+        if (!is_object($record) && !is_array($record)) $stop();
+        if ($f === "$dir/lesson.json" && !is_object($record->lesson ?? null)) $stop();
+        if (dirname($f) === $backupDir && (($record->kind ?? '') !== 'full' || !is_array($record->library ?? null))) $stop();
+        $raw = json_encode($record);
+        if ($raw === false || preg_match_all('/a_[a-z0-9]{6,40}/', $raw, $matches) === false) $stop();
+        foreach ($matches[0] as $id) $used[$id] = true;
+    }
     $n = 0;
     $bytes = 0;
     foreach (glob($dir . '/audio/*.audio') ?: [] as $f) {
         $id = basename($f, '.audio');
-        if (isset($used[$id]) || @filemtime($f) > time() - 86400) continue;
+        $mtime = @filemtime($f);
+        if (!preg_match('/^a_[a-z0-9]{6,40}$/D', $id) || isset($used[$id]) || $mtime === false || $mtime > time() - 86400) continue;
         $sz = (int) @filesize($f);
         if (@unlink($f)) { @unlink("$dir/audio/$id.json"); $n++; $bytes += $sz; }
     }
@@ -1268,6 +1307,8 @@ if ($method === 'GET') {
         http_response_code(204);
         exit;
     }
+    $warn = readJsonFile($backupWarnFile);
+    if (is_object($warn)) $note->backupWarn = $warn;
     echo json_encode($note, JSON_UNESCAPED_UNICODE);
     exit;
 }
@@ -1302,9 +1343,14 @@ if (!file_exists($todayBackup) && (is_dir($backupDir) || @mkdir($backupDir, 0750
     if ($block && flock($block, LOCK_EX)) {
         clearstatcache(true, $todayBackup);
         $hasData = file_exists($file) || file_exists($dir . '/archive/index.json') || file_exists($dir . '/archive.json') || file_exists($dir . '/words.json') || file_exists($dir . '/settings.json');
-        $backup = !file_exists($todayBackup) && $hasData ? buildBackup($dir) : null;
-        if ($backup !== null && writeJson($backupDir, $todayBackup, $backup)) {
-            foreach (array_slice(array_keys(backupDates($backupDir)), $backupKeep) as $old) @unlink("$backupDir/$old.json");
+        if (!file_exists($todayBackup) && $hasData) {
+            $backup = buildBackup($dir, true);
+            $ok = $backup !== null && writeJson($backupDir, $todayBackup, $backup);
+            if ($ok) foreach (array_slice(array_keys(backupDates($backupDir)), $backupKeep) as $old) @unlink("$backupDir/$old.json");
+            // 앱이 열릴 때 알리도록 남김 (빠진 기록이 있거나 백업을 못 만든 날만)
+            $warn = !$ok ? ['date' => basename($todayBackup, '.json'), 'failed' => true]
+                : ($backup['skippedEntries'] ? ['date' => basename($todayBackup, '.json'), 'skipped' => $backup['skippedEntries']] : null);
+            if ($warn) writeJson($dir, $backupWarnFile, $warn); else @unlink($backupWarnFile);
         }
         flock($block, LOCK_UN);
     }

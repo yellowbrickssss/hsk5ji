@@ -282,7 +282,7 @@ function choiceCard(q, p, { no, title, name, choices, meta = '', beforeOpts = ''
   const aiNote = ai ? `<p class="q-exp ai-solve"><span class="lbl">AI 풀이</span>${nl2br(ai.text)}<button class="x ai-x" data-action="ai-clear" data-arg="${p}" title="AI 풀이 지우기 (정답도 비움)">×</button></p>` : '';
   const aiTool = SHARE || has(q.answer) && !ai ? '' : ai ? (q.checked ? '' : '<span class="hint-s">AI 답 준비됨</span>') : aiBtn(p, 'AI 풀이');
   const radios = choices.map(([v, label]) => `<label class="opt">
-      <input type="radio" name="${name}" value="${v}" data-bind="${p}.mine" data-rerender${q.mine === v ? ' checked' : ''}>
+      <input type="radio" name="${name}" value="${v}" data-bind="${p}.mine" data-rerender${q.mine === v ? ' checked' : ''}${q.checked ? ' disabled' : ''}>
       <span class="L">${v}</span>${label === null ? '' : `<span class="zh">${esc(label)}</span>`}
     </label>`).join('');
   const done = isCollecting() && !isMock() && !q.wrong; // 모아 복습에서 오답이 풀린 문제는 흐리게

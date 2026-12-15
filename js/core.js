@@ -276,7 +276,7 @@ function attemptStats(q) {
   return { list, wrong, right: list.length - wrong };
 }
 function recordAttempt(q, blankWrong = false) { // blankWrong: 모의시험 채점 (안 푼 문제도 오답)
-  if (!has(q.mine) && !blankWrong) return;
+  if (!has(q.answer) || (!has(q.mine) && !blankWrong)) return;
   const ok = has(q.mine) && q.mine === q.answer;
   q.attempts = [...(Array.isArray(q.attempts) ? q.attempts : []), ok ? 'O' : 'X'];
   q.lastResult = ok ? 'O' : 'X';

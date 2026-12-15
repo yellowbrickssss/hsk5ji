@@ -435,6 +435,7 @@ async function syncLesson() {
     if (!marksPulled) syncMarks();
     const remote = await api();
     if (!current()) return; // 새 일반 학습지도 동기화 가능하므로 세션까지 비교
+    if (remote?.backupWarn) backupWarn(remote.backupWarn);
     trackLesson();
     const at = remote?.savedAt || null;
     if (remote && at !== baseAt) {

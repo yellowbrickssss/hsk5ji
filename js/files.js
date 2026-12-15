@@ -111,6 +111,16 @@ function backupInfo() {
 function setBackupInfo(patch) {
   try { localStorage.setItem(backupKey, JSON.stringify({ ...backupInfo(), ...patch })); } catch (e) { /* 저장소 사용 불가 */ }
 }
+// 서버 자동 백업에서 빠진 기록이 있었거나 백업을 못 만든 날: 그 날짜마다 한 번만 알림
+function backupWarn(w) {
+  const key = `${w.date}:${w.failed ? 'failed' : w.skipped}`;
+  if (backupInfo().warned === key) return;
+  setBackupInfo({ warned: key });
+  const [, m, d] = String(w.date).split('-').map(Number);
+  alert(w.failed
+    ? `${m}월 ${d}일 서버 자동 백업을 만들지 못했습니다.\n\n원인: 서버의 지금 학습지·보관함 목록·설정 파일 중 읽지 못한 것이 있음`
+    : `${m}월 ${d}일 서버 자동 백업에서 보관 기록 ${w.skipped}개를 빼고 백업했습니다.\n\n원인: 서버에 있는 그 기록 파일을 읽지 못함\n나머지 기록은 백업됐습니다. 「출력·백업 → 날짜별 자동 백업」에 「부분 백업」으로 보입니다.`);
+}
 // 서버 사이트: 못 올린 변경을 먼저 올리고 서버가 만든 백업을 받음 (서버 기록이 원본, 기록을 하나씩 받지 않아도 됨)
 // 서버 없이 쓰거나 오프라인이면 이 기기 기록으로 만듦
 async function saveFullBackup() {
@@ -139,7 +149,8 @@ async function saveFullBackup() {
 function restoreFullBackup(p) {
   const list = Array.isArray(p.library) ? p.library.filter((x) => x && x.id && x.lesson && x.savedAt) : [];
   const when = String(p.savedAt || '').slice(0, 10).replace(/-/g, '.');
-  if (!confirm(`${when} 전체 백업을 불러오시겠습니까?\n\n보관 기록 ${list.length}개를 보관함에 합치고, 지금 학습지와 설정을 백업한 것으로 바꿉니다.\n(지금 학습지는 보관함에 남겨 둡니다)`)) return;
+  const label = p.skippedEntries > 0 ? `부분 백업(기록 ${Number(p.skippedEntries)}개 제외)` : '전체 백업';
+  if (!confirm(`${when} ${label}을 불러오시겠습니까?\n\n보관 기록 ${list.length}개를 보관함에 합치고, 지금 학습지와 설정을 백업한 것으로 바꿉니다.\n(지금 학습지는 보관함에 남겨 둡니다)`)) return;
   if (isReviewing()) closeReviewSession();
   flushOpenArchive();
   // 보관함: 같은 기록은 더 최근에 저장된 쪽을 남김
@@ -177,10 +188,10 @@ function restoreFullBackup(p) {
   if (marksPulled || (!web && serverChecked) || !onHttp) adoptMarks();
   applyMarks(state);
   settingsChanged();
-  setBackupInfo({ at: Date.now(), snooze: 0 });
+  if (!(p.skippedEntries > 0)) setBackupInfo({ at: Date.now(), snooze: 0 });
   persist();
   render();
-  setStatus(`전체 백업을 불러왔습니다 · 보관 기록 ${added}개 반영`);
+  setStatus(`${label} 불러오기 · 보관 기록 ${added}개 반영`);
 }
 /* ---------- 서버 백업 (PHP 서버가 있을 때만) ---------- */
 // ?backup=now: 지금 서버 기록 전체 · ?backup=날짜: 그날 처음 저장하기 직전 자동 백업 · ?backups=1: 날짜 목록
@@ -203,9 +214,10 @@ async function downloadServerBackup(date, name = '서버백업') {
   const p = await serverGet(`backup=${date || 'now'}`);
   setStatus(syncText);
   if (!p || p.kind !== 'full') return;
-  download(`중국어노트_${name}_${date || today()}.json`, p);
-  setBackupInfo({ at: Date.now(), snooze: 0 });
-  setStatus(`${date ? '서버 백업' : '전체 백업'} · 보관 기록 ${(p.library || []).length}개`);
+  const partial = p.skippedEntries > 0;
+  download(`중국어노트_${partial ? '부분백업' : name}_${date || today()}.json`, p);
+  if (!partial) setBackupInfo({ at: Date.now(), snooze: 0 });
+  setStatus(`${partial ? '부분 백업' : date ? '서버 백업' : '전체 백업'} · 보관 기록 ${(p.library || []).length}개`);
 }
 async function restoreServerBackup(date) {
   const p = await serverGet(`backup=${date}`);
@@ -219,7 +231,7 @@ async function openServerBackups() {
   const kb = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`);
   $('#backupsBody').innerHTML = '<p class="bk-note">날짜마다 처음 저장하기 직전의 서버 기록을 최근 14일치 남겨 둡니다.</p>'
     + (data.backups.length
-      ? data.backups.map((b) => `<div class="bk-row"><b>${esc(b.date.replace(/-/g, '.'))}</b><small>${kb(b.size)}</small>`
+      ? data.backups.map((b) => `<div class="bk-row"><b>${esc(b.date.replace(/-/g, '.'))}</b><small>${b.partial ? '부분 백업 · ' : ''}${kb(b.size)}</small>`
         + `<button class="mini ghost" data-action="backup-get" data-arg="${esc(b.date)}">받기</button>`
         + `<button class="mini" data-action="backup-restore" data-arg="${esc(b.date)}">불러오기</button></div>`).join('')
       : '<p class="bk-note">아직 자동 백업이 없습니다. 내일부터 하루 한 번 쌓입니다.</p>');
@@ -227,12 +239,15 @@ async function openServerBackups() {
 }
 // 어느 학습지·백업에도 없는 듣기 파일(하루 지난 것)과 옛 음성 파일을 서버에서 지움
 async function filesCleanup(btn) {
-  if (!confirm('어느 학습지·보관함·자동 백업에도 없는 듣기 파일을 서버에서 지울까요?')) return;
+  if (!confirm('서버 기록에서 쓰지 않는 듣기 파일을 지울까요?\n다른 기기의 미동기화 기록이나 내려받은 백업에만 남은 파일은 보호되지 않습니다.')) return;
   btn.disabled = true;
   try {
+    flushOpenArchive();
+    if (!(await flushToServer())) throw new Error('아직 서버에 반영되지 않은 변경이 있습니다');
     const res = await fetch('./api.php?cleanup=1', { method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } });
     const data = await res.json().catch(() => null);
     if (res.status === 401) { authLost(); return; }
+    if (res.status === 409) throw new Error('모든 기록을 확인하지 못해 아무 파일도 지우지 않았습니다');
     if (!res.ok || !data) throw new Error(String(res.status));
     const msg = data.removed ? `${data.removed}개 · ${fmtSize(data.bytes)} 지움` : '지울 파일 없음';
     btn.textContent = msg;
@@ -314,9 +329,22 @@ function syncPlayer() {
   if (player.id && (!audioOn() || !lessonAudioIds(state).includes(player.id))) resetPlayer();
   paintPlayer();
 }
+function pauseFileAudio() {
+  player.request?.ctl.abort();
+  player.request = null;
+  player.loading = '';
+  au.pause();
+  paintPlayer();
+}
 async function audioPlay(path) {
   const q = getPath(state, path), id = (q?.audio || q)?.id; // 듣기 문항(…audio) 또는 파일 정보 자체(말하기 녹음 speak.N.rec)
-  if (!id || player.loading) return;
+  if (!id || player.loading === id) return;
+  const wasPlaying = player.id === id && !au.paused;
+  pauseFileAudio();
+  ++speakGen;
+  waStop();
+  if ('speechSynthesis' in window) speechSynthesis.cancel();
+  if (wasPlaying) return;
   if (player.id === id) {
     if (au.paused) au.play().catch(() => {}); else au.pause();
     return;
@@ -441,6 +469,8 @@ function audioRemove(path) {
 document.addEventListener('input', (e) => {
   if (e.target.id === 'genMine') {
     gen.mine = e.target.value;
+    const stale = $('#genFbStale');
+    if (stale) stale.hidden = gen.fb?.src === gen.mine;
     const n = [...gen.mine.replace(/\s/g, '')].length, target = gen.item?.part === 'write100' ? 100 : 200;
     const c = $('#genCount');
     if (c) { c.textContent = `${n} / ${target}자`; c.classList.toggle('ok', n >= target); }

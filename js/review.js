@@ -419,7 +419,7 @@ function mockLesson() {
     for (const qs of byScript.values()) listen.push({ sub: listenSub(qs[0]), qs, tries: unitTries(qs) });
     passageBases(L).forEach((base, j) => {
       const P = passagesOf(L)[j];
-      const qs = P.questions.map((q, i) => (has(q.q) && has(q.answer) && once(qKey(q)) ? srcQ(q, e.id, `${base}.questions.${i}`, date) : null)).filter(Boolean);
+      const qs = P.questions.map((q, i) => (has(q.q) && has(q.answer) && once(JSON.stringify(['read', P.passage, q.q, q.type, q.options])) ? srcQ(q, e.id, `${base}.questions.${i}`, date) : null)).filter(Boolean);
       if (qs.length) passages.push({ sub: readSub(P), qs, tries: unitTries(qs), P: { title: P.title, passage: P.passage, translation: P.translation, questions: qs } });
     });
     L.writing.forEach((w, i) => {
