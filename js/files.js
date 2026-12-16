@@ -62,6 +62,7 @@ async function saveNow() {
     if (isVocab()) upsertArchive(state, reviewSession.id, reviewSession.title); // 빈 단어 학습지도 보관
     if (isReviewing()) saveReviewResult(true); // 모아 복습은 원래 기록에 반영만 (학습지로 올리지 않음)
     else saveToLibrary(true, true);
+    storeFailWarned = false; // 직접 누른 저장이 기기에 안 되면 늘 알림 창
     const localSaved = persist();
     renderShelf();
     if (!localSaved && !web) {

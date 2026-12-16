@@ -430,6 +430,15 @@ function undo(redo = false) {
   persist();
   render();
 }
+// 기기 저장(localStorage) 실패는 한 번 알림 창으로 알림 (다시 저장되면 풀려서, 또 막히면 다시 알림)
+let storeFailWarned = false;
+function storeFailAlert(e) {
+  if (storeFailWarned) return;
+  storeFailWarned = true;
+  const full = e?.name === 'QuotaExceededError' || e?.code === 22 || e?.code === 1014;
+  alert(`이 기기에 저장하지 못했습니다.\n\n원인: ${full ? '브라우저 저장 공간이 가득 참 (보관 기록이 많음)' : `브라우저가 저장을 막음 (${e?.name || '오류'}${e?.message ? `: ${String(e.message).slice(0, 80)}` : ''})`}\n`
+    + (web ? '서버에는 계속 저장되지만, 이 기기의 사본은 더 바뀌지 않습니다.' : '지금 적은 내용이 사라지지 않게 「출력·백업 → 전체 백업」을 받은 뒤, 보관함에서 오래된 기록을 지워 주세요.'));
+}
 function persist() {
   clearTimeout(saveTimer);
   if (deviceWiped) return false; // 접속 해제 직후: 지운 기록을 다시 쓰지 않음
@@ -443,9 +452,11 @@ function persist() {
     const stored = library.map((x, i) => (!web || i < CACHE_LESSONS || archivePending.get(x.id) ? x : { id: x.id, title: x.title, date: x.date, savedAt: x.savedAt, ...(x.kind ? { kind: x.kind } : {}), ...(x.sents != null ? { sents: x.sents } : {}), ...(Array.isArray(x.hz) ? { hz: x.hz } : {}) }));
     localStorage.setItem(CONFIG.storageKey, JSON.stringify({ lesson, library: stored, archivePending: [...archivePending], archiveBase: [...archiveBase], archivePatches: [...archivePatches], ui, sync: { baseAt, dirty }, session, review, marks, marksPending: [...marksPending] }));
     setStatus(syncText);
+    storeFailWarned = false;
     return true;
   } catch (e) {
     setStatus('기기에 저장하지 못했습니다 · 파일로 저장하십시오');
+    storeFailAlert(e);
     return false;
   } finally {
     updateFooter();

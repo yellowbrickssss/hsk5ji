@@ -1032,6 +1032,7 @@ if (isset($_GET['ai'])) {
     register_shutdown_function(function () use ($job) { @unlink("$job.lock"); });
     ignore_user_abort(true);
     @set_time_limit(300 * count($tryModels));
+    $data = null;
     foreach ($tryModels as $model) {
         @touch("$job.lock");
         [$st, $res] = aiCall($aiBase . '/models/' . rawurlencode($model) . ':generateContent', $conf['key'], [
@@ -1039,7 +1040,14 @@ if (isset($_GET['ai'])) {
             'contents' => [['role' => 'user', 'parts' => isset($media) ? [$media, ['text' => $user]] : [['text' => $user]]]],
             'generationConfig' => ['responseMimeType' => 'application/json', 'responseSchema' => $schema],
         ], 280);
-        if ($st === 200 || !in_array($st, [0, 429, 500, 503, 504], true)) break;
+        if ($st === 200) {
+            $text = '';
+            foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (empty($p['thought']) && is_string($p['text'] ?? null)) $text .= $p['text'];
+            $data = json_decode(trim(preg_replace('/^```(?:json)?|```$/m', '', $text)), true);
+            if (is_array($data)) break;
+            continue; // 비었거나 중간에 끊긴 답 → 다음 모델
+        }
+        if (!in_array($st, [0, 429, 500, 503, 504], true)) break;
     }
     if ($st !== 200) {
         // 5xx로 보내면 호스팅이 본문을 자기 오류 페이지로 바꿈 → 200 + aiFail
@@ -1047,9 +1055,6 @@ if (isset($_GET['ai'])) {
         echo json_encode(['aiFail' => 1, 'error' => 'Gemini error', 'gemini' => $st, 'detail' => function_exists('mb_substr') ? mb_substr($msg, 0, 300, 'UTF-8') : substr($msg, 0, 300)], JSON_UNESCAPED_UNICODE);
         exit;
     }
-    $text = '';
-    foreach ((array) ($res['candidates'][0]['content']['parts'] ?? []) as $p) if (empty($p['thought']) && is_string($p['text'] ?? null)) $text .= $p['text'];
-    $data = json_decode(trim(preg_replace('/^```(?:json)?|```$/m', '', $text)), true);
     if (!is_array($data)) { echo json_encode(['aiFail' => 1, 'error' => 'Empty answer']); exit; }
     $out = json_encode(['model' => $model, 'at' => gmdate('Y-m-d\TH:i:s\Z'), 'data' => $data], JSON_UNESCAPED_UNICODE);
     @file_put_contents("$job.json", $out);
