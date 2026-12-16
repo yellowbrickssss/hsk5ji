@@ -1294,6 +1294,21 @@ body.is-ios .ios-only { display: inline; }
   background: var(--ng); color: #fff; font: 700 12px var(--mono); border: 2px solid var(--ink); border-radius: 50%;
 }
 
+/* AI로 할 수 있는 것: 예시 화면을 옆으로 넘겨 봄 */
+.home-ai { margin-top: 28px; padding: 14px 16px; background: var(--banana-pale); border: 2px solid var(--ink); border-radius: var(--r); box-shadow: var(--pop); }
+.home-ai h2 { margin: 0 0 8px; font-size: 16px; }
+.home-ai h2::before { content: '▣ '; color: var(--ink); }
+.home-ai-list {
+  display: flex; gap: 12px; margin: 0 -16px; padding: 2px 16px 10px; list-style: none;
+  overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 16px; -webkit-overflow-scrolling: touch;
+}
+.home-ai-list li { flex: 0 0 168px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; line-height: 1.5; word-break: keep-all; }
+.home-ai-list img { display: block; width: 100%; height: auto; margin-bottom: 5px; background: #fff; border: 2px solid var(--ink); border-radius: var(--r); }
+.home-ai-list b { font-size: 13.5px; }
+.home-ai-list span { color: var(--muted); }
+.home-ai-voice { margin: 4px 0 0; font-size: 13px; line-height: 1.6; }
+.home-ai-voice b { margin-right: 6px; }
+
 .home-status { margin-top: 26px; padding: 10px 12px; border: 1px dashed #bbb; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
 .home-status b { color: var(--ink); }
 .home-status b::before { content: '● '; color: var(--banana-line); }
@@ -1474,6 +1489,8 @@ body.share-mode .save-status { margin-left: auto; }
 
   /* 홈 */
   html.light .home-welcome { border: 1px solid var(--edge); box-shadow: none; }
+  html.light .home-ai { border: 1px solid var(--edge); box-shadow: none; }
+  html.light .home-ai-list img { border: 1px solid var(--edge); }
   html.light .home-enter { background: #fff; color: var(--ink); border: 1px solid var(--edge); box-shadow: var(--soft); }
   @media (hover: hover) { html.light .home-enter:hover .home-enter-go { background: var(--banana-soft); } }
   html.light .home-enter:active { box-shadow: none; }

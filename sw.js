@@ -4,9 +4,10 @@
 const CACHE_PREFIX = `zh-notepad:${encodeURIComponent(self.registration.scope)}:`;
 // version.js도 읽어 캐시 이름에 넣음: 배포 때마다 바뀌는 APP_UPDATED 덕분에 아래 번호를 빼먹어도 기기가 새 파일을 받음
 importScripts('./version.js');
-const CACHE = `${CACHE_PREFIX}zh-notepad-v163:${APP_VERSION} ${APP_UPDATED}`; // 앱을 고치면 version.js의 APP_VERSION과 함께 올림
+const CACHE = `${CACHE_PREFIX}zh-notepad-v164:${APP_VERSION} ${APP_UPDATED}`; // 앱을 고치면 version.js의 APP_VERSION과 함께 올림
 const SHELL = ['./', './index.html', './home.js', './stats.js', './hsk30.js', './note.html', './version.js', './config.js', './js/words.js', './js/core.js', './js/sync.js', './js/files.js', './js/tts.js', './js/views.js', './js/review.js', './js/ai.js', './js/render.js', './js/settings.js', './js/events.js',
-  './js/start.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon.ico', './favicon-32.png', './guide.html', './my-site.html', './lame.min.js'];
+  './js/start.js', './style.css', './manifest.webmanifest', './icon-192.png', './icon-512.png', './favicon.ico', './favicon-32.png', './guide.html', './my-site.html', './lame.min.js',
+  './img/ai/write.webp', './img/ai/solve.webp', './img/ai/read.webp', './img/ai/photo.webp', './img/ai/gen.webp', './img/ai/free.webp']; // 홈 「AI로 할 수 있는 것」 예시 화면
 const shellUrls = new Set(SHELL.map((u) => new URL(u, self.registration.scope).href));
 const FONT_HOSTS = ['fonts.googleapis.com', 'fonts.gstatic.com', 'cdn.jsdelivr.net']; // 구글 글꼴 · SUIT
 

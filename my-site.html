@@ -111,7 +111,8 @@
 // 이 사이트에 올라가 있는 파일을 그대로 모아 zip으로 만듭니다 (항상 지금 배포된 버전).
 const FILES = ['readme.txt', 'index.html', 'home.js', 'stats.js', 'hsk30.js', 'note.html', 'version.js', 'guide.html', 'my-site.html', 'share.php', 'config.js', 'js/words.js', 'js/core.js', 'js/sync.js', 'js/files.js', 'js/tts.js', 'js/views.js', 'js/review.js', 'js/ai.js', 'js/render.js', 'js/settings.js', 'js/events.js',
   'js/start.js', 'style.css', 'sw.js', 'manifest.webmanifest',
-  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.ico', 'favicon-32.png', 'lame.min.js', 'api.php'];
+  'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'favicon.ico', 'favicon-32.png', 'lame.min.js', 'api.php',
+  'img/ai/write.webp', 'img/ai/solve.webp', 'img/ai/read.webp', 'img/ai/photo.webp', 'img/ai/gen.webp', 'img/ai/free.webp'];
 // PHP 파일: 정적 호스팅에서는 그냥 받고, PHP 서버에서는 실행돼 버리므로 api.php가 내주는 원본을 받음
 const PHP_SOURCE = { 'api.php': 'api.php?source=1', 'share.php': 'api.php?source=share' };
 const OPTIONAL = new Set(Object.keys(PHP_SOURCE)); // 원본을 못 받아도 나머지는 받음
