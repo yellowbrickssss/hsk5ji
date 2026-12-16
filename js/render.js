@@ -265,11 +265,26 @@ const BULK = {
     },
   },
 };
-function bulkHeader(key, cells) {
-  const h = /^(#|no\.?|번호)$/i.test(cells[0]) ? cells.slice(1) : cells;
-  if (key === 'words') return /^(한자|汉字|단어|중국어)$/.test(h[0]) && /^(병음|拼音|pinyin)$/i.test(h[1]);
-  if (key === 'sentences') return /^(중국어|原文|문장)$/.test(h[0]) && /^(병음|拼音|pinyin)$/i.test(h[1]);
-  return /^(문제|题目)$/.test(h[0]) && /^A$/i.test(h[1]) && /^B$/i.test(h[2]);
+// 표 머리줄의 칸 이름 (붙여넣기 종류마다 그 종류의 칸만 봄)
+const BULK_LABELS = {
+  hanzi: /^(한자|汉字|단어|单词|生词|词语|중국어)$/,
+  pinyin: /^(병음|拼音|pinyin)$/i,
+  pos: /^(품사|词性)$/,
+  meaning: /^(뜻|의미|해석|意思|释义)$/,
+  example: /^(예문|例句)$/,
+  zh: /^(중국어|원문|문장|原文|句子|中文)$/,
+  ko: /^(해석|번역|뜻|翻译)$/,
+  point: /^(포인트|요점|설명|메모|语法)$/,
+  q: /^(문제|题目|问题)$/,
+  a: /^A$/i, b: /^B$/i, c: /^C$/i, d: /^D$/i,
+  answer: /^(정답|答案)$/,
+  explain: /^(해설|설명|解析)$/,
+};
+const BULK_NO = /^(#|no\.?|번호|序号)$/i;
+// 첫 줄의 칸이 모두 칸 이름이면 머리줄: 칸마다 넣을 곳(번호 칸·빈 칸은 null)을 돌려줌. 머리줄이 아니면 null
+function bulkColumns(cfg, cells) {
+  const cols = cells.map((c, i) => (!has(c) || (i === 0 && BULK_NO.test(c)) ? null : cfg.fields.find((f) => BULK_LABELS[f]?.test(c)) || ''));
+  return cols.some(Boolean) && !cols.includes('') ? cols : null;
 }
 // 품사처럼 보이는 칸: 명, 동사, 名, n., adj. … 「명·동」「名/动」처럼 여러 개도
 const POS_ONE = '(?:명사?|동사?|형용사|형|부사?|양사?|대사?|대명사|수사?|개사?|전치사|접속사|접|조사|감탄사|감|조동사|능원동사|수량사|의성어|성어|구|名词?|动词?|形容?词?|副词?|量词?|代词?|数词?|介词?|连词?|助词?|叹词?|拟声词|成语|短语|n|v|vt|vi|adj|adv|a|m|mw|pron|prep|conj|aux|int|num|cl)\\.?';
@@ -281,31 +296,26 @@ const bulkCfg = (key) => {
 async function bulkApply(key) {
   const cfg = bulkCfg(key);
   const text = $(`#bulk-${key}`).value;
-  let headSwap = false;
-  const rows = text
+  const lines = text
     .split(/\r?\n/)
-    .map((l) => {
-      const row = l.trim();
-      let cells = l.includes('\t') ? l.split('\t') : row.replace(/^\|/, '').replace(/\|$/, '').split('|');
-      cells = cells.map((c) => c.trim());
+    .map((l) => (l.includes('\t') ? l.split('\t') : l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|')).map((c) => c.trim()))
+    .filter((cells) => cells.some(has) && !cells.every((c) => /^:?-{2,}:?$/.test(c))); // 빈 줄·마크다운 표 구분선 제거
+  // 머리줄이 있으면 그 칸 이름대로 넣고, 없으면 정해진 칸 순서대로
+  const cols = lines.length ? bulkColumns(cfg, lines[0]) : null;
+  const rows = (cols ? lines.slice(1) : lines).map((cells) => {
+    const o = Object.assign(cfg.make(), Object.fromEntries(cfg.fields.map((f) => [f, ''])));
+    if (cols) cols.forEach((f, i) => { if (f) o[f] = cells[i] || ''; });
+    else {
       // 맨 앞 번호 칸 제거 (칸이 남거나, 단어·문장인데 둘째 칸이 한자일 때)
       if (/^\d+[.)]?$/.test(cells[0]) && (cells.length > cfg.fields.length || (!cfg.path && /\p{Script=Han}/u.test(cells[1] || '')))) cells.shift();
-      return cells;
-    })
-    .filter((cells) => cells.some(has) && !cells.every((c) => /^:?-{2,}:?$/.test(c)))
-    .filter((cells, index) => {
-      if (index !== 0 || !bulkHeader(key, cells)) return true;
-      if (key === 'words') headSwap = cells.indexOf('뜻') >= 0 && cells.indexOf('품사') > cells.indexOf('뜻'); // 머리줄이 「뜻 | 품사」 순서면
-      return false; // 표 머리줄 제거
-    })
-    .map((cells) => {
       // 단어: 예전 순서(뜻 | 품사)로 붙여 넣어도 품사 칸을 알아보고 맞춰 넣습니다.
-      if (key === 'words' && (headSwap || (!POS_LIKE.test(cells[2] || '') && POS_LIKE.test(cells[3] || '')))) [cells[2], cells[3]] = [cells[3] || '', cells[2] || ''];
-      const o = cfg.make();
+      if (key === 'words' && !POS_LIKE.test(cells[2] || '') && POS_LIKE.test(cells[3] || '')) [cells[2], cells[3]] = [cells[3] || '', cells[2] || ''];
       cfg.fields.forEach((f, i) => (o[f] = cells[i] || ''));
-      if ('pinyin' in o) o.pinyin = numToTone(o.pinyin);
-      return cfg.done ? cfg.done(o) : o;
-    });
+    }
+    if (!cfg.fields.some((f) => has(o[f]))) return null; // 번호만 있는 줄 등
+    if ('pinyin' in o) o.pinyin = numToTone(o.pinyin);
+    return cfg.done ? cfg.done(o) : o;
+  }).filter(Boolean);
   if (!rows.length) {
     alert('붙여넣은 내용에서 읽을 줄을 찾지 못했습니다.');
     return;

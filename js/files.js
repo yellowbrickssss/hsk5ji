@@ -237,14 +237,21 @@ async function openServerBackups() {
       : '<p class="bk-note">아직 자동 백업이 없습니다. 내일부터 하루 한 번 쌓입니다.</p>');
   $('#backupsDialog').showModal();
 }
-// 어느 학습지·백업에도 없는 듣기 파일(하루 지난 것)과 옛 음성 파일을 서버에서 지움
+// 어느 학습지·백업에도 없는 듣기 파일(하루 지난 것)과 옛 음성 파일을 서버에서 지움.
+// AI 음성 키가 있으면 지금 학습지·보관함에서 읽는 줄을 보내, 그 밖의 AI 음성(14일 동안 안 들은 것)도 지움
 async function filesCleanup(btn) {
-  if (!confirm('서버 기록에서 쓰지 않는 듣기 파일을 지울까요?\n다른 기기의 미동기화 기록이나 내려받은 백업에만 남은 파일은 보호되지 않습니다.')) return;
+  if (!confirm('서버에서 쓰지 않는 mp3와 AI 음성을 지울까요?\n다른 기기의 미동기화 기록이나 내려받은 백업에만 남은 파일은 보호되지 않습니다.')) return;
   btn.disabled = true;
   try {
     flushOpenArchive();
     if (!(await flushToServer())) throw new Error('아직 서버에 반영되지 않은 변경이 있습니다');
-    const res = await fetch('./api.php?cleanup=1', { method: 'POST', cache: 'no-store', redirect: 'error', headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()) } });
+    const tts = !!(aiInfo?.set || aiInfo?.qwen?.set);
+    if (tts && !(await loadAllEntries(true))) throw new Error('보관 기록을 모두 받지 못했습니다');
+    const res = await fetch('./api.php?cleanup=1', {
+      method: 'POST', cache: 'no-store', redirect: 'error',
+      headers: { 'X-Lesson-Key': encodeURIComponent(accessKey()), 'Content-Type': 'application/json' },
+      body: JSON.stringify(tts ? { keep: ttsKeepLines() } : {}),
+    });
     const data = await res.json().catch(() => null);
     if (res.status === 401) { authLost(); return; }
     if (res.status === 409) throw new Error('모든 기록을 확인하지 못해 아무 파일도 지우지 않았습니다');

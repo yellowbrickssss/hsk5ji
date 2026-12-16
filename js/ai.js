@@ -341,17 +341,25 @@ function waStop() {
   wa.playing = false;
   if (typeof paintTtsAll === 'function') paintTtsAll();
 }
+// 아이폰 사파리는 소리 장치(AudioContext)를 누른 그 순간에만 켜 줍니다. 음성을 받은 뒤(await 뒤)에 켜면 막혀 소리가 나지 않으므로
+// ▶를 누르자마자 부르는 beginTtsPlayback에서 미리 켜 둡니다. ('interrupted': 전화·다른 앱 소리로 멈춘 상태)
+function waWake() {
+  const ctx = waCtx();
+  if (ctx.state !== 'running') ctx.resume().catch(() => { /* 누른 순간이 아니면 거절될 수 있음 → 다음 ▶에서 다시 */ });
+  return ctx;
+}
 function beginTtsPlayback() {
   const ticket = ++speakGen;
   pauseFileAudio();
   if ('speechSynthesis' in window) speechSynthesis.cancel();
   waStop();
+  waWake();
   return ticket;
 }
 async function waPlay(buf, key, from = 0, dur, rate = 1) {
   const ticket = beginTtsPlayback();
   const ctx = waCtx();
-  if (ctx.state === 'suspended') await ctx.resume();
+  if (ctx.state !== 'running') await ctx.resume();
   if (ticket !== speakGen) return;
   const src = ctx.createBufferSource();
   src.buffer = buf;
@@ -808,6 +816,22 @@ function sayLines(b) {
   const t = /\.ai\.data\.(?:sentences|phrases|better)\.\d+\.zh$/.test(arg) ? aiLine(getPath(state, arg)) : gemSay(arg) ? zhOnly(getPath(state, arg)) : '';
   return has(t) ? [t] : null;
 }
+// 서버 파일 정리: 학습지에서 AI 음성으로 읽을 수 있는 줄 모두 (▶가 그 줄을 뽑는 방식 그대로). 서버는 이 줄들의 음성만 남김
+function lessonTtsLines(L) {
+  const out = [];
+  const walk = (v, path) => {
+    if (typeof v === 'string') { if (AI_SAY_RE.test(path)) out.push(aiLine(v)); else if (gemSay(path)) out.push(zhOnly(v)); return; }
+    if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) walk(x, path ? `${path}.${k}` : k);
+  };
+  walk(L, '');
+  [...(L.words || []), ...(L.review || [])].filter((w) => has(w?.hanzi))
+    .forEach((w) => out.push(wordLine(w).line, ...['hanzi', 'example'].map((k) => segText(w, k)).filter(has).map((t) => t + '。')));
+  (L.listening || []).forEach((q) => out.push(...scriptLines(q))); // mp3를 올린 문항도 (mp3를 빼면 다시 씀)
+  PLUG.ttsLines.forEach((f) => out.push(...f(L)));
+  return out.filter(has);
+}
+// 지금 학습지(복습 중이면 원래 학습지도) · 보관함 모든 기록 · 대사 문구. 보관함 본문을 다 받아 둔 뒤에 부름
+const ttsKeepLines = () => [...new Set([state, draftState, ...library.map((e) => e.lesson)].filter(Boolean).flatMap(lessonTtsLines).concat(quoteLines()))];
 let againBusy = false;
 async function sayAgainLines(b) {
   const lines = sayLines(b);
@@ -1415,12 +1439,6 @@ function ttsSettings() {
       ${q.set ? '<button type="button" class="mini ghost" data-action="qwen-remove">키 지우기</button>' : ''}</form>
     <p class="set-ver" id="ttsMsg">${q.set ? `Qwen 키 저장됨 (…${esc(q.hint)})` : 'Qwen3-TTS: Alibaba Cloud Model Studio(싱가포르) API 키'} · 키는 서버에만 저장됩니다.</p></section>`;
 }
-// 설정 「서버 파일 정리」 칸의 AI 음성 줄 (AI 읽어 주기를 켰을 때만)
-function aiFilesRow() {
-  if (!aiInfo?.tts) return '';
-  return `<div class="set-line"><span class="lbl">AI 음성</span>
-    <button type="button" class="mini" data-action="tts-clear" data-arg="lesson">이 학습지</button><button type="button" class="mini" data-action="tts-clear">모두</button></div>`;
-}
 // 엔진·목소리를 바꾸면 이 기기에 들고 있던 소리를 버림 (서버 파일은 엔진별로 따로 있음)
 function ttsReset() {
   gTtsWarned = false;
@@ -1564,17 +1582,6 @@ Object.assign(ACTIONS, {
     job.clear();
     persist();
     render();
-  },
-  'tts-clear': (arg) => {
-    const lines = arg === 'lesson' ? [...wordsReadText().lines, ...state.words.flatMap((w) => ['hanzi', 'example'].map((k) => has(w.hanzi) && has(segText(w, k)) ? segText(w, k) + '。' : '')).filter(Boolean), ...state.listening.filter((q) => !q.audio?.id).flatMap(scriptLines),
-      ...[...passageBases().map((b) => getPath(state, b)?.passage), state.free?.ai?.data?.zh].map(zhOnly).filter(has), ...aiList(state.free?.ai?.data?.lines).map((l) => aiLine(l.zh)).filter(has)] : null;
-    if (lines && !lines.length) { alert('이 학습지에는 지울 음성이 없습니다.'); return; }
-    if (!confirm(`${lines ? '이 학습지의' : '받아 둔'} AI 음성을 ${lines ? '' : '모두 '}지울까요?\n다음에 들을 때 새로 받으며, 그만큼 하루 한도를 씁니다.`)) return;
-    aiFetch('tts-clear', lines ? { lines } : {}).then((r) => {
-      if (lines) lines.forEach((l) => lineBufs.delete(l)); else lineBufs.clear();
-      waStop(); wa.buf = null; wa.key = '';
-      alert(`음성 ${r.removed}개를 지웠습니다.`);
-    }).catch((err) => aiAlert(err, aiErrorText(err)));
   },
   'qwen-remove': () => {
     if (!confirm('서버에 저장한 DashScope API 키를 지울까요?')) return;

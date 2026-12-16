@@ -35,9 +35,9 @@ function renderSettings() {
     ${web ? `<section><h4>공유 링크</h4><div id="setShares">${setSharesHtml || '<p class="set-ver">불러오는 중…</p>'}</div></section>` : ''}
     ${aiSettings()}
     ${ttsSettings()}
-    ${web ? `<section><h4>서버 파일 정리</h4><div class="set-line"><span class="lbl">mp3</span>
-      <button type="button" class="mini" data-action="files-cleanup">안 쓰는 mp3 지우기</button></div>${aiFilesRow()}
-      <p class="set-ver">mp3는 어느 학습지에도 없는 것만 지웁니다</p></section>` : ''}
+    ${web ? `<section><h4>서버 파일 정리</h4><div class="set-line">
+      <button type="button" class="mini" data-action="files-cleanup">안 쓰는 파일 지우기</button></div>
+      <p class="set-ver">어느 학습지에도 없는 mp3와 AI 음성만 지웁니다</p></section>` : ''}
     <section><h4>앱 버전</h4><p class="set-ver">${APP_VERSION} · 최근 수정 ${APP_UPDATED} · 기기마다 이 값이 같으면 같은 버전입니다</p>
       <p class="set-ver">버그 제보: <a href="mailto:yaobuyao@hsk5ji.study">yaobuyao@hsk5ji.study</a></p>
       <button type="button" class="mini" data-action="app-refresh">최신 버전으로 새로 고침</button></section>`;

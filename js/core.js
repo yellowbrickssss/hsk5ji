@@ -122,6 +122,7 @@ const PLUG = {
   input: [], // 입력 칸이 바뀐 뒤 (path, value, el)
   newPick: [], // 새 학습지 창을 열 때
   sayBtns: {}, // ▶ 버튼 종류(data-action) → 꾹 눌러 다시 받을 줄 (arg) → [줄] · null이면 경로로 찾음
+  ttsLines: [], // 학습지에서 AI 음성으로 읽는 줄 (경로로 찾지 못하는 것) (lesson) → [줄] · 서버 파일 정리가 남길 음성
 };
 const plugKind = (lesson) => PLUG.kinds[lesson?.meta?.kind];
 const ACTIONS = {}; // 버튼 이름(data-action) → 처리 (arg). handleAction의 switch에 없는 버튼

@@ -325,6 +325,25 @@ function qwenSave($f, $dir, $c) {
 function qwenVoice($v) {
     return ['Charon' => 'Ethan', 'Kore' => 'Cherry', 'Puck' => 'Neil'][$v] ?? (in_array($v, QWEN_VOICES, true) ? $v : 'Cherry');
 }
+// 앱이 보낸 줄 목록 → 앞뒤 공백을 뺀 글 (빈 줄 뺌)
+function ttsLines($v) {
+    return array_values(array_filter(array_map(function ($l) { return is_string($l) ? trim($l) : ''; }, (array) $v), 'strlen'));
+}
+// 줄 하나를 모델 $m으로 읽은 음성 파일 이름 (data/tts/<이름>.mp3 또는 .wav). $qdv·$dv: Qwen·Gemini 기본 목소리
+function ttsName($l, $m, $qdv, $dv) {
+    if ($m === QWEN_TTS) { [$v, $t] = aiLineVoice($l, $qdv); $v = qwenVoice($v); } else [$v, $t] = aiLineVoice($l, $dv);
+    return 'l_' . sha1($m . '|' . $v . '|' . $t);
+}
+// 줄들을 읽은 음성이 있을 수 있는 파일 이름 모두 (키가 있는 엔진마다, 지금 목소리로) → [이름 => true]
+function ttsNamesFor($lines, $conf, $qconf) {
+    $models = $conf ? array_unique(array_filter(array_merge([(string) ($conf['tts'] ?? '')], (array) ($conf['ttsModels'] ?? [])), 'strlen')) : [];
+    if ($qconf) $models[] = QWEN_TTS;
+    $qdv = $qconf['voice'] ?? 'Cherry';
+    $dv = $conf['voice'] ?? 'Kore';
+    $names = [];
+    foreach (ttsLines($lines) as $l) foreach ($models as $m) $names[ttsName($l, $m, $qdv, $dv)] = true;
+    return $names;
+}
 // 여러 HTTP 요청을 한꺼번에 (curl이 없으면 하나씩). $reqs: [[url, 헤더 배열, 본문 문자열 또는 null], ...] → [[상태, 응답 문자열], ...]
 function httpMany($reqs, $wait) {
     $out = [];
@@ -602,10 +621,7 @@ if (isset($_GET['ai'])) {
     $engine = $qwenOn ? 'qwen' : ($gemTts !== '' ? 'gemini' : '');
     $qdv = $qconf['voice'] ?? 'Cherry';
     $dv = $conf['voice'] ?? 'Kore';
-    $ttsBase = function ($l, $m) use ($ttsDir, $qdv, $dv) {
-        if ($m === QWEN_TTS) { [$v, $t] = aiLineVoice($l, $qdv); $v = qwenVoice($v); } else [$v, $t] = aiLineVoice($l, $dv);
-        return $ttsDir . '/l_' . sha1($m . '|' . $v . '|' . $t);
-    };
+    $ttsBase = function ($l, $m) use ($ttsDir, $qdv, $dv) { return $ttsDir . '/' . ttsName($l, $m, $qdv, $dv); };
     $ttsFile = function ($l) use ($conf, $qwenOn, $gemTts, $ttsBase) {
         $gem = $gemTts !== '' ? array_unique(array_merge([$gemTts], (array) ($conf['ttsModels'] ?? []))) : [];
         foreach ($qwenOn ? array_merge([QWEN_TTS], $gem) : $gem as $m) {
@@ -614,13 +630,12 @@ if (isset($_GET['ai'])) {
         }
         return '';
     };
-    $ttsLines = function ($v) { return array_values(array_filter(array_map(function ($l) { return is_string($l) ? trim($l) : ''; }, (array) $v), 'strlen')); };
     if (in_array($what, ['tts', 'tts-save', 'tts-clear', 'tts-wavs'], true) && $engine === '') failRequest(409, 'TTS not configured');
     if ($what === 'tts-clear') {
         // {lines}: 그 줄 소리만 · 없으면 모두
         $n = 0;
         if (is_array($body->lines ?? null)) {
-            foreach ($ttsLines($body->lines) as $l) while (($f = $ttsFile($l)) !== '' && @unlink($f)) $n++;
+            foreach (ttsLines($body->lines) as $l) while (($f = $ttsFile($l)) !== '' && @unlink($f)) $n++;
         } else {
             foreach (array_merge(glob($ttsDir . '/*.mp3') ?: [], glob($ttsDir . '/*.wav') ?: []) as $f) if (@unlink($f)) $n++;
             @unlink($ttsDir . '/one.json');
@@ -662,7 +677,7 @@ if (isset($_GET['ai'])) {
         // {lines: [...]}: 없는 줄은 한 묶음(500자, 한 목소리)씩 받아 202 {more}로 남은 수를 알리고, 다 있으면 줄마다 파일을 보냄.
         //  cachedOnly면 새로 받지 않음(없으면 404).
         $len = function ($t) { return function_exists('mb_strlen') ? mb_strlen($t, 'UTF-8') : strlen($t); };
-        $lines = $ttsLines($body->lines ?? null);
+        $lines = ttsLines($body->lines ?? null);
         if (!$lines || count($lines) > 300) failRequest(400, 'Lines empty or too many');
         foreach ($lines as $l) if ($len($l) > 1500) failRequest(400, 'Line too long');
         $missing = function () use ($lines, $ttsFile) { return array_values(array_unique(array_filter($lines, function ($l) use ($ttsFile) { return $ttsFile($l) === ''; }))); };
@@ -809,6 +824,7 @@ if (isset($_GET['ai'])) {
         foreach ($lines as $l) {
             $f = $ttsFile($l);
             $items[] = ['t' => substr($f, -3), 'd' => base64_encode((string) @file_get_contents($f))];
+            @touch($f); // 마지막으로 들은 때 (서버 파일 정리가 최근에 들은 음성은 남김)
         }
         echo json_encode(['items' => $items]);
         exit;
@@ -1164,8 +1180,13 @@ if (isset($_GET['backup']) && $method === 'GET') {
 
 // 쓰지 않는 파일 정리 (설정 「서버 파일 정리」): 지금 학습지·보관함·자동 백업 어디에도 없는 듣기 파일(하루 지난 것),
 // 옛 방식(v32~v34)으로 받아 둔 음성. 듣기 파일은 지우거나 바꿔도 되돌리기(Ctrl+Z)가 되도록 바로 지우지 않음.
+// 본문 {keep: [줄]}이 오면 AI 음성(l_…)도: 앱이 지금 학습지·보관함에서 모은 줄의 음성이 아니고, 자동 백업을 남기는 기간($backupKeep일) 동안
+//  한 번도 듣지 않은 것(파일 시각 = 마지막으로 보낸 때)만 지움. 동기화 전인 다른 기기·되돌리기·백업에서 불러온 학습지의 음성을 지키려고.
+//  줄은 앱이 학습지에서 뽑으므로(▶가 읽는 글) 서버는 받은 줄을 파일 이름으로 바꿔 맞춰 보기만 함.
 if (isset($_GET['cleanup']) && $method === 'POST') {
     $stop = function () { failRequest(409, 'Incomplete cleanup scan'); };
+    $cleanBody = json_decode((string) file_get_contents('php://input', false, null, 0, 8 * 1024 * 1024));
+    $keepLines = is_array($cleanBody->keep ?? null) ? $cleanBody->keep : null;
     $locks = [];
     foreach (['backups', 'archive', 'lesson', 'shares'] as $name) {
         $h = @fopen("$dir/$name.lock", 'c');
@@ -1201,8 +1222,15 @@ if (isset($_GET['cleanup']) && $method === 'POST') {
         $sz = (int) @filesize($f);
         if (@unlink($f)) { @unlink("$dir/audio/$id.json"); $n++; $bytes += $sz; }
     }
+    $aiConfNow = aiConf($aiFile);
+    $qConfNow = qwenConf($qwenFile);
+    $keepTts = $keepLines !== null && ($aiConfNow || $qConfNow) ? ttsNamesFor($keepLines, $aiConfNow, $qConfNow) : null; // 키가 없으면 어느 파일이 쓰이는지 알 수 없어 그대로 둠
     foreach (array_merge(glob($dir . '/tts/*.wav') ?: [], glob($dir . '/tts/*.mp3') ?: []) as $f) {
-        if (strpos(basename($f), 'l_') === 0) continue;
+        $name = basename($f);
+        if (strpos($name, 'l_') === 0) {
+            $mtime = @filemtime($f);
+            if ($keepTts === null || isset($keepTts[substr($name, 0, -4)]) || $mtime === false || $mtime > time() - $backupKeep * 86400) continue;
+        }
         $sz = (int) @filesize($f);
         if (@unlink($f)) { $n++; $bytes += $sz; }
     }
@@ -1559,15 +1587,18 @@ if (isset($_GET['archive'])) {
     }
 
     $entries = [];
+    $broken = []; // 목록에는 있는데 파일이 없거나 읽지 못하는 기록: 앱이 「받지 못함」과 구별해 그 기록만 빼고 씀
+    $listed = [];
+    foreach ($index as $m) if (is_object($m) && is_string($m->id ?? null)) $listed[$m->id] = true;
     foreach (array_unique($get) as $id) {
         $path = "$adir/$id.json";
-        if (!file_exists($path)) continue;
-        $e = json_decode((string) @file_get_contents($path));
-        if (is_object($e)) $entries[] = $e;
+        $e = file_exists($path) ? json_decode((string) @file_get_contents($path)) : null;
+        if (is_object($e) && is_object($e->lesson ?? null)) $entries[] = $e;
+        elseif (isset($listed[$id])) $broken[] = $id;
     }
     flock($lock, LOCK_UN);
     fclose($lock);
-    echo json_encode(['library' => $index, 'entries' => $entries, 'conflicts' => $conflicts], JSON_UNESCAPED_UNICODE);
+    echo json_encode(['library' => $index, 'entries' => $entries, 'conflicts' => $conflicts, 'broken' => $broken], JSON_UNESCAPED_UNICODE);
     exit;
 }
 if (!property_exists($body, 'baseAt')

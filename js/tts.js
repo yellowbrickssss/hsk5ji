@@ -55,8 +55,7 @@ async function speak(raw, retry = false, rate = 0.9, device = false, gem = false
   if (!has(text)) return;
   pauseFileAudio();
   if (!retry && !device && gem && ttsOn()) {
-    const gen = ++speakGen;
-    if ('speechSynthesis' in window) speechSynthesis.cancel();
+    const gen = beginTtsPlayback(); // 소리 장치도 누른 순간에 켬 (아이폰)
     if (!(await geminiSpeak(text, rate, gen)) && gen === speakGen) speak(raw, false, rate, true);
     return;
   }
@@ -121,6 +120,8 @@ function exHtml(w) {
   }
   return out;
 }
+// AI 풀이·첨삭 상자 속 문장·표현 경로 (상자 = 앞부분)
+const AI_SAY_RE = /^(.+\.(?:ai|recAi)\.data)\.(?:sentences|phrases|better|lines)\.\d+\.zh$/;
 const sayBtn = (path, label = '▶') =>
   `<button class="say" data-action="say" data-arg="${path}" title="발음 듣기">${label}</button>`;
 
@@ -133,7 +134,7 @@ Object.assign(ACTIONS, {
     if (m && segBusy.has(segKey(arg))) return;
     if (m) { const w = segWord(m); saySegment(w, m[3]).then((ok) => { if (!ok) speak(w?.[m[3]]); }); return; }
     // AI 풀이·첨삭 속 문장·표현 ▶: 그 상자의 문장·표현을 한꺼번에 받아 두고 하나씩 (요청 1~2번)
-    const grp = ttsOn() && arg.match(/^(.+\.(?:ai|recAi)\.data)\.(?:sentences|phrases|better|lines)\.\d+\.zh$/);
+    const grp = ttsOn() && arg.match(AI_SAY_RE);
     if (grp) { aiGroupSay(grp[1], arg); return; }
     // Gemini 음성: 독해 지문 · 프리노트 「중국어로」, 그리고 mp3를 올리지 않은 듣기 문항의 들린 내용
     const lq = ttsOn() && /^listening\.\d+\.script$/.test(arg) && getPath(state, arg.replace(/\.script$/, ''));

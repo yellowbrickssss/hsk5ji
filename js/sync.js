@@ -109,7 +109,12 @@ function saveReviewResult(silent = false) {
   return true;
 }
 // 서버는 목록(제목·날짜)만 보내고, 내용은 열 때 받아 옵니다. 이 기기에 있는 내용은 그대로 둡니다.
+// 서버에 목록은 있는데 파일이 깨졌거나 없어 본문을 받을 수 없는 보관 기록 id (api.php 「broken」)
+const brokenEntries = new Set();
+const brokenText = (ids, lead) => `${lead}\n${ids.map((id) => `「${library.find((e) => e.id === id)?.title || id}」`).join(' ')}\n\n원인: 서버에서 그 기록 파일을 읽을 수 없음\n(날짜별 자동 백업에 예전 내용이 있을 수 있습니다. 필요 없는 기록이면 보관함에서 지워 주세요)`;
 function mergeLibrary(data) {
+  for (const e of data.entries || []) brokenEntries.delete(e.id);
+  for (const id of data.broken || []) brokenEntries.add(id);
   const local = new Map(library.map((x) => [x.id, x]));
   const merged = new Map(data.library.map((m) => {
     const l = local.get(m.id);
@@ -134,7 +139,9 @@ async function fetchEntry(id) {
     const data = await api({ add: [], remove: [], get: [id] }, 'archive');
     mergeLibrary(data);
     persist();
-    return library.find((x) => x.id === id && x.lesson) || null;
+    const got = library.find((x) => x.id === id && x.lesson) || null;
+    if (!got && brokenEntries.has(id)) alert(brokenText([id], '이 보관 기록을 서버에서 읽지 못했습니다.'));
+    return got;
   } catch (err) {
     if (err.status === 401) authLost();
     alert(err.status === 401 ? authErrorText() : '보관 기록을 받아오지 못했습니다. 잠시 뒤 다시 시도해 주십시오.');
@@ -170,7 +177,10 @@ async function loadAllEntries(quiet = false) {
       mergeLibrary(await api({ add: [], remove: [], get: missing.slice(k, k + 50) }, 'archive'));
     }
     persist();
-    if (library.some((entry) => !entry.lesson)) throw new Error('보관 기록 본문 누락');
+    // 서버가 읽지 못한다고 알린 기록만 빼고 진행 (그 밖에 본문이 빠졌으면 받지 못한 것)
+    const lost = library.filter((entry) => !entry.lesson).map((entry) => entry.id);
+    if (lost.some((id) => !brokenEntries.has(id))) throw new Error('보관 기록 본문 누락');
+    if (lost.length && !quiet) alert(brokenText(lost, `서버 보관 기록 ${lost.length}개를 읽지 못해 빼고 진행합니다.`));
     return true;
   } catch (err) {
     if (err.status === 401) authLost();
